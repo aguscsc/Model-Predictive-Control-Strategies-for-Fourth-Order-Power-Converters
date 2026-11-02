@@ -89,8 +89,9 @@
 		)
 		(capping no)
 		(filling no)
+		(zone_defaults)
 		(pcbplotparams
-			(layerselection 0x00000000_00000000_55555555_5755557c)
+			(layerselection 0x00000000_00000000_55555555_57555554)
 			(plot_on_all_layers_selection 0x00000000_00000000_00000000_00000000)
 			(disableapertmacros no)
 			(usegerberextensions yes)
@@ -123,7 +124,7 @@
 			(mirror no)
 			(drillshape 0)
 			(scaleselection 1)
-			(outputdirectory "../../../../../../gerbers/")
+			(outputdirectory "../../../../../../pcb/")
 		)
 	)
 	(footprint "Diode_THT:D_DO-201AE_P15.24mm_Horizontal"
@@ -4215,7 +4216,7 @@
 			(at 0 -3.75 0)
 			(layer "F.SilkS")
 			(hide yes)
-			(uuid "c10e2e3e-a808-4864-b925-9c09098f106e")
+			(uuid "6c0cc49e-849f-47c5-bf9b-642b7e816542")
 			(effects
 				(font
 					(size 1 1)
@@ -4226,7 +4227,7 @@
 		(property "Value" "MountingHole"
 			(at 0 3.75 0)
 			(layer "F.Fab")
-			(uuid "f067aa50-743a-436b-9b39-d0a8eec6847c")
+			(uuid "64750dac-8c86-4c2c-a737-68d224669be9")
 			(effects
 				(font
 					(size 1 1)
@@ -4238,7 +4239,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "9bf06448-1049-4e4c-9617-ab8bc3dd7647")
+			(uuid "43b571eb-7285-4128-b007-6b901e145353")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4249,7 +4250,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "0cde96c6-5801-4a73-9ba9-6e8fc6785d99")
+			(uuid "422468f5-2952-40df-abc0-5bedb5005c51")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5743,7 +5744,7 @@
 			(at 0 -3.75 0)
 			(layer "F.SilkS")
 			(hide yes)
-			(uuid "f6022ae0-feb6-4704-a6b9-614729a59632")
+			(uuid "87ad2f2a-fbfc-4c4c-b242-6d23435f2e02")
 			(effects
 				(font
 					(size 1 1)
@@ -5754,7 +5755,7 @@
 		(property "Value" "MountingHole"
 			(at 0 3.75 0)
 			(layer "F.Fab")
-			(uuid "5baf6a06-a26a-4d01-bd71-be5878820925")
+			(uuid "04b093d4-5e6e-4c74-aa17-cdc52467f50d")
 			(effects
 				(font
 					(size 1 1)
@@ -5766,7 +5767,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "6c1d5e60-7e72-44f5-a200-ecdf1dd1f126")
+			(uuid "6810a9c2-6bac-45a4-a405-13b7937a8b55")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5777,7 +5778,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "cbc87594-50b5-413d-847f-a9da000a289f")
+			(uuid "1287d614-b3e2-4fd3-9efa-7a89ad995e10")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6432,7 +6433,7 @@
 			(at 0 -3.75 0)
 			(layer "F.SilkS")
 			(hide yes)
-			(uuid "1b32ddd2-2827-49cf-92ca-45522db24587")
+			(uuid "a78315b4-38f4-4193-9e6b-7caea882bbbb")
 			(effects
 				(font
 					(size 1 1)
@@ -6443,7 +6444,7 @@
 		(property "Value" "MountingHole"
 			(at 0 3.75 0)
 			(layer "F.Fab")
-			(uuid "8ee9691b-34cd-4081-b4e9-156b1993558f")
+			(uuid "fcce8365-b0bf-4149-8a80-918e7711808c")
 			(effects
 				(font
 					(size 1 1)
@@ -6455,7 +6456,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "589449f2-f1be-4104-ba0d-76cfe8e0f7fe")
+			(uuid "e30d2484-3994-4d01-a225-d230cf527796")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6466,7 +6467,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "3d45d0a8-dcf2-426c-984c-f77b9cac1221")
+			(uuid "b1f2ebc2-89f0-4fe3-bd97-dfe9ce48b512")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8259,7 +8260,7 @@
 			(at 1.5 -12.75 0)
 			(layer "F.SilkS")
 			(hide yes)
-			(uuid "5dfcacfa-0b57-4809-b7a0-bf18c8382451")
+			(uuid "82da09c5-cee5-43ce-969c-17c8e5f3ab8a")
 			(effects
 				(font
 					(size 1 1)
@@ -8270,7 +8271,7 @@
 		(property "Value" "MountingHole"
 			(at 0 3.75 0)
 			(layer "F.Fab")
-			(uuid "78a08e31-87da-4f8e-a039-3580999703ad")
+			(uuid "09912c7d-e2f6-4e81-9501-35b41985001d")
 			(effects
 				(font
 					(size 1 1)
@@ -8282,7 +8283,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "d3f56b6a-4ac4-4dfa-9164-4b5b88c88a23")
+			(uuid "23dc7662-c661-4249-845f-c38bd07358f7")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8293,7 +8294,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "58ce0447-636b-4432-8b79-3436728ab743")
+			(uuid "3d40d2c9-7572-4cbf-8d55-8b9c41509949")
 			(effects
 				(font
 					(size 1.27 1.27)
