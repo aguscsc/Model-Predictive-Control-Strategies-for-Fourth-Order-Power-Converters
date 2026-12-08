@@ -49,7 +49,7 @@ The design steps in order:
 
 Simulated comparison on the switched Simscape model ([`MPC_simulation.slx`](sims/sepic/matlab/MPC_simulation.slx)): start-up, a Vin step of +2 V at 20 ms, and a load step of 40 → 30 Ω at 40 ms.
 
-<p align="center"><img src="sims/sepic/matlab/documentation/figures/pi_vs_mpc.png" width="750" alt="MPC vs PI, simulated"></p>
+<p align="center"><img src="readme_media/03_sim_mpc_vs_pi.png" width="750" alt="MPC vs PI, simulated"></p>
 
 | Disturbance (simulated) | MPC peak / settling | PI peak / settling |
 |---|---|---|
@@ -60,7 +60,7 @@ These numbers assume a measured Vin. The board has no Vin sensor. Without one, t
 
 Three start-up strategies from 0 V were compared ([`MPC_startup.slx`](sims/sepic/matlab/MPC_startup.slx), [`startup_compare.m`](sims/sepic/matlab/startup_compare.m)). Starting the MPC directly from zero pushes iL1 close to the 1.35 A range of the ADC. The hardware therefore uses an open-loop duty ramp, then a manual MPC switch-on above 12 V.
 
-<p align="center"><img src="sims/sepic/matlab/documentation/figures/startup_modes.png" width="750" alt="Start-up strategies"></p>
+<p align="center"><img src="readme_media/04_sim_startup_modes.png" width="750" alt="Start-up strategies"></p>
 
 ---
 
@@ -88,7 +88,7 @@ Three controllers were compared on the same board and firmware, with one current
 - **Steady state:** 20 V, 40 Ω.
 - **Load step:** 50 → 40 Ω, recorded with a triggered capture.
 
-<p align="center"><img src="micro/data/plots/2026-12-08_final_mpc_vs_pi_vs_pidith.png" width="850" alt="MPC vs PI vs PI+dither on the board"></p>
+<p align="center"><img src="readme_media/05_board_mpc_vs_pi_vs_pidither.png" width="850" alt="MPC vs PI vs PI+dither on the board"></p>
 
 | | MPC | PI (no dither) | PI + dither |
 |---|---|---|---|
@@ -107,9 +107,9 @@ What the board shows:
 - **PI limit cycle:** the ~900 Hz oscillation of the PI is a **duty-quantisation limit cycle**, not instability. The linear model with the board's quantiser reproduces it, and the duty dither removes it (vo std drops from 136 to 13.5 mV).
 - **Load steps:** the dithered PI is as good as or better than the MPC. The real board is about 6× more damped than the model, so a vo-only PI behaves much better than in simulation. The MPC's larger dip has a known cause: its current feedback first pushes the duty the wrong way, until the load-current estimate converges after about 1 ms.
 
-<p align="center"><img src="micro/data/plots/2026-12-08_load_step_mpc_vs_pi.png" width="650" alt="Load step 50 to 40 ohm on the board"></p>
+<p align="center"><img src="readme_media/16_board_load_step_vo.png" width="650" alt="Load step 50 to 40 ohm on the board"></p>
 
-The inductor currents for the same runs (steady state and load step): [`2026-12-08_final_currents.png`](micro/data/plots/2026-12-08_final_currents.png). Without dither the PI's iL1 swings ±45 mA at 900 Hz; MPC and dithered PI are flat, and only the MPC reaches the new load level without current overshoot.
+The inductor currents for the same runs (steady state and load step): [`06_board_currents_mpc_vs_pi.png`](readme_media/06_board_currents_mpc_vs_pi.png). Without dither the PI's iL1 swings ±45 mA at 900 Hz; MPC and dithered PI are flat, and only the MPC reaches the new load level without current overshoot.
 
 Vin step 12 → 14 V, measured on the scope (CH1 = vo at 200 mV/div, CH2 = Vin at 5 V/div). With the MPC, no change in vo is visible at the step. With the PI, vo rises by about 0.5 V and takes about 150 ms to recover. This PI ran **without** dither, so the step still has to be repeated against the dithered PI.
 
@@ -125,7 +125,7 @@ Vin step 12 → 14 V, measured on the scope (CH1 = vo at 200 mV/div, CH2 = Vin a
 - Its main error is damping: the board's parasitic resistance is about **6.3×** the design value (and the DC gain ~17 % lower). That is consistent with the measured ~80 % efficiency; the resistive part is roughly 1.4 W of the ~2.4 W lost, the diode drop 0.35 W.
 - **The mismatch helps the PI and costs the MPC little:** PI Ms 1.52 → 1.16 and LC-mode damping ζ 0.02 → 0.12; MPC Ms 1.36 → 1.35, ζ 0.45 → 0.39. The PI cannot damp the LC modes itself and relies on the circuit's losses. In the sweep, the PI degrades as the parasitics shrink (a more efficient converter), while the MPC stays essentially unchanged.
 
-<p align="center"><img src="sims/sepic/matlab/documentation/figures/sepic_lab_parasitic_sweep.png" width="650" alt="PI vs MPC robustness and damping vs parasitic resistance"></p>
+<p align="center"><img src="readme_media/15_model_parasitic_sweep.png" width="650" alt="PI vs MPC robustness and damping vs parasitic resistance"></p>
 
 **Conclusion so far.** On this lossy prototype, a carefully implemented PI (with dither) matches the MPC in steady state and on mild load steps. The MPC's measured advantages are switch-on speed, Vin-step rejection (scope), insensitivity to the PWM resolution and to the parasitics. Its damping advantage exists in the model but is largely masked by the board's own losses; the decisive board tests (Vin steps against the dithered PI, a ring-down test) are listed as future work.
 
@@ -151,7 +151,7 @@ micro/                 F28379D firmware (sepic_duty = MPC + PI, sepic_adc = sens
   data/noise/            board captures (.mat + .csv)
   data/plots/            plots of the board captures
 tests/                 Oscilloscope captures, bench procedure, test status and results log (mpc_bench_tests.md)
-portfolio/             copies of the key figures, with captions (README.md)
+readme_media/          copies of the figures shown here, with captions and original paths (README.md)
 ```
 
 ---
