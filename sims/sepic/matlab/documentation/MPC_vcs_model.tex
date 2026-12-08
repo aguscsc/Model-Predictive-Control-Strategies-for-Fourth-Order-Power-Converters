@@ -1,0 +1,1473 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+
+\lstset{language=Matlab, basicstyle=\ttfamily\small, frame=single,
+        keywordstyle=\color{blue!70!black}, commentstyle=\color{green!40!black},
+        columns=fullflexible, breaklines=true}
+
+\newcommand{\vect}[1]{\boldsymbol{#1}}
+
+\title{SEPIC without a $v_{C_s}$ sensor\\[2pt]
+\large Model, Kalman filter and MPC design notes\\
+(\texttt{MPC\_vcs.m})}
+\author{}
+\date{2026-11-22 (Secs.~\ref{sec:terminal}--\ref{sec:simulink} added 2026-11-23,
+Secs.~\ref{sec:noise}--\ref{sec:status} added 2026-11-30)}
+
+\begin{document}
+\maketitle
+
+\section{Goal and conventions}
+
+The aim is to run the MPC without measuring the coupling-capacitor voltage
+$v_{C_s}$ (a floating measurement). The plant model keeps all four states;
+only the \emph{sensor} list is reduced.
+
+\begin{itemize}
+  \item States (what the circuit has): $\vect{x} = [\,i_{L1},\ i_{L2},\ v_{C_s},\ v_{C_o}\,]^\top$.
+  \item Constant inputs: $\vect{u} = [\,V_{in},\ V_f\,]^\top$ (supply and diode threshold).
+  \item Control input: duty cycle $d$.
+  \item Measurements (what the sensors give): $\vect{y} = [\,i_{L1},\ i_{L2},\ v_o\,]^\top$. \textbf{No $v_{C_s}$.}
+\end{itemize}
+
+Operating point: $V_{in}=12$\,V, $V_o=20$\,V, $P=10$\,W ($R=40\,\Omega$),
+$L_1=320\,\mu$H, $L_2=460\,\mu$H, $C_s=4.7\,\mu$F, $C_o=20\,\mu$F,
+$T_s=10\,\mu$s.
+
+\section{Switched sub-circuit models}
+
+In CCM the converter alternates between two linear circuits:
+\begin{align*}
+  \text{1 (switch on, diode off):}\quad & \dot{\vect{x}} = A_1\vect{x} + B_1\vect{u}, \qquad v_o = C_1\vect{x}\\
+  \text{2 (switch off, diode on):}\quad & \dot{\vect{x}} = A_2\vect{x} + B_2\vect{u}, \qquad v_o = C_2\vect{x}
+\end{align*}
+The parasitics are lumped as
+\[
+  r_1 = r_{L1} + R_{sh1},\qquad r_2 = r_{L2} + R_{sh2},\qquad
+  k = \frac{R}{R+r_{Co}},\qquad r_x = k\,r_{Co} + R_d ,
+\]
+where $k$ is the divider between the load and the output-capacitor ESR, and $r_x$
+is the resistance seen by $(i_{L1}+i_{L2})$ in the diode path. The matrices are
+written out in \texttt{MPC\_vcs.m}; the important structural facts are:
+\begin{itemize}
+  \item $V_{in}$ is in series with $L_1$ in \emph{both} sub-circuits, so the first
+        column of $B_1$ and $B_2$ is the same: $[1/L_1,0,0,0]^\top$.
+  \item $V_f$ only appears in sub-circuit 2 (the diode conducts only then).
+  \item $C_1 = [0,\ 0,\ 0,\ k]$ and $C_2 = [k r_{Co},\ k r_{Co},\ 0,\ k]$: during the
+        off-time the diode current flows partly through $r_{Co}$ and lifts $v_o$.
+\end{itemize}
+
+\section{Operating point}
+
+Averaging the two circuits with the time each is active gives the averaged model
+\[
+  \dot{\vect{x}} = A(d)\,\vect{x} + B(d)\,\vect{u},\qquad v_o = C(d)\,\vect{x},
+\]
+\[
+  A(d) = dA_1 + (1-d)A_2,\quad B(d) = dB_1 + (1-d)B_2,\quad C(d) = dC_1 + (1-d)C_2 .
+\]
+
+\paragraph{Steady state for a given duty.} In steady state $\dot{\vect{x}}=0$, so
+\[
+  0 = A(d)\vect{x} + B(d)\vect{u}
+  \quad\Longrightarrow\quad
+  \vect{x}_{ss}(d) = -A(d)^{-1}B(d)\,\vect{u}.
+\]
+
+\paragraph{Duty that gives the reference.} The output at that steady state is
+$v_o(d) = C(d)\,\vect{x}_{ss}(d)$. The operating duty $D$ is the root of
+$v_o(d) - V_o = 0$, found numerically. The ideal formula $V_o/(V_o+V_{in}) = 0.625$
+is not used because the parasitics drop some voltage.
+
+\begin{lstlisting}
+U   = [Vin; Vf];
+xss = @(d) -(d*A1 + (1-d)*A2) \ ((d*B1 + (1-d)*B2)*U);   % steady state at duty d
+vof = @(d) (d*C1 + (1-d)*C2) * xss(d);                   % output at duty d
+D   = fzero(@(d) vof(d) - Vo, [0.3 0.8]);                % duty giving vo = Vo
+X   = xss(D);                                            % operating point
+\end{lstlisting}
+\texttt{A \textbackslash{} b} solves $A\vect{x}=\vect{b}$ (preferred over \texttt{inv(A)*b}).
+
+Result: $D = 0.6516$, \quad
+$X = [\,0.935\ \text{A},\ 0.500\ \text{A},\ 11.355\ \text{V},\ 20.000\ \text{V}\,]^\top$.
+
+\section{Linearisation (small-signal model)}
+
+The averaged model is nonlinear because $d$ multiplies $\vect{x}$ and $\vect{u}$.
+Write every signal as operating point plus a small deviation,
+\[
+  \vect{x} = X + \delta\vect{x},\qquad d = D + \delta d,\qquad V_{in} = 12 + \delta V_{in},
+\]
+and keep only first-order terms (a first-order Taylor expansion; products such as
+$\delta d\,\delta\vect{x}$ are dropped). The result is
+\[
+\boxed{\;
+  \delta\dot{\vect{x}} = A\,\delta\vect{x} + B_d\,\delta d + B_v\,\delta V_{in},
+  \qquad
+  \delta\vect{y} = C_y\,\delta\vect{x} + D_d\,\delta d
+\;}
+\]
+Each matrix is a partial derivative evaluated at $(X,D)$: ``how much the left side
+changes per unit change of one variable''. $V_f$ is constant ($\delta V_f=0$), so it
+drops out.
+
+\subsection{$A = \partial\dot{\vect{x}}/\partial\vect{x}$}
+\[
+  A = D A_1 + (1-D) A_2 .
+\]
+This is the averaged state matrix at the operating duty. Its eigenvalues are
+\[
+  -609 \pm j16\,627\ \text{rad/s}\ (\approx 2.65\ \text{kHz}, \text{ the } C_s \text{ resonance}),
+  \qquad
+  -1750 \pm j5602\ \text{rad/s}\ (\approx 0.89\ \text{kHz}).
+\]
+
+\subsection{$B_d = \partial\dot{\vect{x}}/\partial d$ (control input)}
+Differentiating $dA_1 + (1-d)A_2$ with respect to $d$ gives $A_1 - A_2$ (same for $B$):
+\[
+  B_d = (A_1 - A_2)\,X + (B_1 - B_2)\,\vect{u}.
+\]
+Increasing the duty means spending a little more time in circuit 1 and less in
+circuit 2, so its effect is the \emph{difference} between the two circuits,
+evaluated at the current state. That is why it depends on $X$: the same duty change
+acts harder at higher currents and voltages. $B_d$ is \emph{not} the averaged $B$.
+
+\subsection{$B_v = \partial\dot{\vect{x}}/\partial V_{in}$ (input-voltage gain)}
+$B(d)\,\vect{u}$ splits column by column:
+\[
+  B(d)\,\vect{u} = B(d)_{:,1}\,V_{in} + B(d)_{:,2}\,V_f ,
+\]
+so the part multiplying $V_{in}$ is the first column:
+\[
+  B_v = D\,B_{1,(:,1)} + (1-D)\,B_{2,(:,1)}
+      = D\begin{bmatrix}1/L_1\\0\\0\\0\end{bmatrix} + (1-D)\begin{bmatrix}1/L_1\\0\\0\\0\end{bmatrix}
+      = \begin{bmatrix}1/L_1\\0\\0\\0\end{bmatrix}.
+\]
+Because $V_{in}$ sits in series with $L_1$ in both circuits, the two columns are equal
+and the duty weighting has no effect. Physically, 1\,V more supply makes $i_{L1}$ rise
+$1/L_1$\,A/s faster, independent of the switch state; the other states only feel it
+later, through $A$.
+
+\textbf{Signal vs.\ gain:} $\delta V_{in}$ is the perturbation (a disturbance you do not
+control); $B_v$ is the fixed gain that says how it enters the states. Likewise
+$\delta d$ is the control signal and $B_d$ its gain. They are kept as separate input
+columns, \texttt{ss(A, [Bd Bv], \dots)}, because the MPC only chooses $\delta d$, while
+$\delta V_{in}$ is measured and fed in so the predictions (and the Kalman filter)
+account for it.
+
+\subsection{$C_y = \partial\vect{y}/\partial\vect{x}$ (sensor matrix)}
+$C_y$ is $3\times4$: rows are measurements, columns are states, so that
+$\vect{y}_{(3\times1)} = C_y\,\vect{x}_{(4\times1)}$.
+\[
+  C_y =
+  \begin{array}{c@{\ }l}
+    & \begin{array}{cccc} i_{L1} & i_{L2} & v_{C_s} & v_{C_o} \end{array}\\
+    \begin{array}{r} i_{L1}\\ i_{L2}\\ v_o \end{array} &
+    \left[\begin{array}{cccc}
+      1 & 0 & 0 & 0\\
+      0 & 1 & 0 & 0\\
+      \multicolumn{4}{c}{D\,C_1 + (1-D)\,C_2}
+    \end{array}\right]
+  \end{array}
+  \approx
+  \begin{bmatrix}
+    1 & 0 & 0 & 0\\
+    0 & 1 & 0 & 0\\
+    0.0035 & 0.0035 & 0 & 0.9998
+  \end{bmatrix}.
+\]
+The $v_{C_s}$ column is all zeros: no sensor reads $v_{C_s}$ directly.
+
+\paragraph{This is still the full 4-state model.} In \texttt{ss(A,B,C,D)} the states are
+defined by $A$ (here $4\times4$), not by $C$. $C$ only says which combinations of
+states appear at the output. A zero column means ``not measured'', not ``removed''.
+$v_{C_s}$ still evolves and still drives the measured currents through $A$
+(the $v_{C_s}$ column of $A$ has entries in the $i_{L1}$ and $i_{L2}$ rows).
+That coupling is exactly what lets an observer reconstruct it. Check:
+\texttt{order(sys\_c)} returns 4.
+
+\subsection{$D_d = \partial\vect{y}/\partial d$ (feedthrough)}
+Perturbing $v_o = [dC_1 + (1-d)C_2]\,\vect{x}$ in both $d$ and $\vect{x}$:
+\[
+  v_o \approx \underbrace{C(D)X}_{20\ \text{V}}
+  + \underbrace{C(D)\,\delta\vect{x}}_{\text{row 3 of } C_y}
+  + \underbrace{(C_1 - C_2)\,X}_{D_d(3)}\,\delta d .
+\]
+The current outputs are states themselves, so their entries are zero:
+\[
+  D_d = \begin{bmatrix} 0\\ 0\\ (C_1-C_2)X \end{bmatrix},\qquad
+  (C_1-C_2)X = -k\,r_{Co}\,(I_{L1}+I_{L2}) \approx -14.3\ \text{mV per unit duty}.
+\]
+Physically: during the off-time $(i_{L1}+i_{L2})$ flows through $r_{Co}$ and adds
+$r_{Co}(i_{L1}+i_{L2})$ to $v_o$. More duty means less off-time, so $v_o$ drops
+\emph{instantly}, before any state changes. A 1\,\% duty step gives about 0.14\,mV,
+which is negligible here but would matter with a high-ESR electrolytic.
+
+\subsection{Numerical values}
+\[
+A =
+\begin{bmatrix}
+ -2746 &   -79.2 &  -1089 & -1088\\
+  -55.1 & -721.4 &   1417 &  -757.2\\
+ 74\,122 & -138\,640 & 0 & 0\\
+ 17\,414 & 17\,414 & 0 & -1250
+\end{bmatrix},\quad
+B_d =
+\begin{bmatrix} 1.003\times10^{5}\\ 6.97\times10^{4}\\ -3.05\times10^{5}\\ -7.17\times10^{4}\end{bmatrix},\quad
+B_v =
+\begin{bmatrix} 3125\\0\\0\\0\end{bmatrix}.
+\]
+
+\section{Discretisation (ZOH)}
+The MPC and the observer run once per switching period, with $d$ and $V_{in}$ held
+constant over each period (zero-order hold). The exact discrete model is
+\[
+  \delta\vect{x}_{k+1} = A_d\,\delta\vect{x}_k + B_{dd}\,\delta d_k + B_{vd}\,\delta V_{in,k},
+  \qquad
+  \delta\vect{y}_k = C_d\,\delta\vect{x}_k + D_{dd}\,\delta d_k ,
+\]
+\[
+  A_d = e^{A T_s},\qquad
+  [\,B_{dd}\ \ B_{vd}\,] = \int_0^{T_s} e^{A\tau}\,d\tau\;[\,B_d\ \ B_v\,],\qquad
+  C_d = C_y,\quad D_{dd} = D_d .
+\]
+In MATLAB this is \texttt{c2d(sys\_c, Ts, 'zoh')}. The output equation is unchanged
+by ZOH. The discrete poles have $|z| = 0.994$ (resonance) and $0.983$, both inside
+the unit circle, so the open-loop plant is stable.
+
+\section{Structural tests}
+
+\subsection{Controllability}
+Can the duty cycle steer all four states? Build
+\[
+  \mathcal{C} = \big[\,B_{dd}\ \ A_dB_{dd}\ \ A_d^2B_{dd}\ \ A_d^3B_{dd}\,\big]
+  \quad (4\times4)
+\]
+and check its rank. Full rank (4) means any state can be reached from any other in at
+most four steps.
+
+\textbf{Result:} $\operatorname{rank}\mathcal{C} = 4/4$, so the plant is controllable
+from $d$.\\
+Singular values: $7.02,\ 0.657,\ 0.0210,\ 2.9\times10^{-4}$.
+
+\subsection{Observability}
+Can the four states be reconstructed from the measurements over time? Build
+\[
+  \mathcal{O} =
+  \begin{bmatrix} C_d\\ C_dA_d\\ C_dA_d^2\\ C_dA_d^3 \end{bmatrix}
+  \quad (12\times4 \text{ for 3 sensors})
+\]
+and check its rank. Full rank means no combination of states is invisible to the
+sensors, so $v_{C_s}$ can be inferred from how $i_{L1}$, $i_{L2}$ and $v_o$ evolve.
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Sensors used & rank $\mathcal{O}$ & singular values of $\mathcal{O}$\\
+\midrule
+$i_{L1}, i_{L2}, v_o$ & 4/4 & $2.35,\ 1.87,\ 1.68,\ 0.0407$\\
+$v_o$ only            & 4/4 & $2.09,\ 0.502,\ 1.2\times10^{-3},\ 1.1\times10^{-4}$\\
+$i_{L1}$ only         & 4/4 & --\\
+$i_{L2}$ only         & 4/4 & --\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Result:} observable with the three planned sensors, and in principle with
+any single sensor.
+
+\subsection{Reading the numbers}
+\begin{itemize}
+  \item \textbf{Rank is a yes/no answer.} It says whether a state can be reconstructed
+        with perfect, noise-free data, not how well. The singular values say how well:
+        a very small one means some state direction barely shows up in the
+        measurements, so noise in that direction gets amplified in the estimate.
+  \item With $v_o$ only, the two smallest singular values are about $10^{-3}$ and
+        $10^{-4}$. Rank 4 there is technically true but useless in practice: the
+        $C_s$ resonance is nearly cancelled in $v_o$ by a pair of zeros, so it is
+        almost invisible from the output voltage.
+  \item With $i_{L1}$ and $i_{L2}$ added, the smallest singular value rises to
+        $0.04$ (roughly $40\times$ better). The currents see the $C_s$ mode directly,
+        since $v_{C_s}$ appears in both inductor equations. This is why the
+        current sensors are kept.
+  \item Caveat: these singular values mix amperes and volts and are not scaled by
+        sensor noise, so compare them between sensor sets, not as absolute numbers.
+        A noise-weighted version is the next step (the Kalman filter does this
+        weighting implicitly through $R_n$).
+\end{itemize}
+
+%=====================================================================
+\section{Kalman filter (state estimation without a $v_{C_s}$ sensor)}
+
+\subsection{Predictor form}
+The filter runs the same discrete model as the plant and corrects it with the
+measurement error (the \emph{innovation}):
+\[
+  \hat{\vect{x}}_{k+1} = A_d\hat{\vect{x}}_k + B_{dd}\,\delta d_k + B_{vd}\,\delta V_{in,k}
+  + K\big(\vect{y}_k - C_d\hat{\vect{x}}_k - D_{dd}\,\delta d_k\big).
+\]
+$V_{in}$ is treated as a known (measured) input. $\hat{\vect{x}}$ contains all four
+states; $\hat v_{C_s} = \hat x_3$ is the estimate of the unmeasured voltage.
+
+\subsection{Estimation-error dynamics: what ``observer poles'' are}
+Let $\vect{e} = \vect{x} - \hat{\vect{x}}$. Subtracting the filter from the plant
+(with $\vect{y} = C_d\vect{x} + D_{dd}\delta d$), every input term cancels:
+\[
+  \vect{e}_{k+1} = (A_d - K C_d)\,\vect{e}_k \quad(+\ \text{noise terms}).
+\]
+The eigenvalues of $A_d - KC_d$ are the \emph{observer poles}: they say how fast the
+estimate converges to the true state. They are not the plant poles; the plant is
+untouched by the observer.
+
+\subsection{Steady-state covariance: the Riccati equation}
+$P$ is the $4\times4$ covariance of the prediction error (diagonal: variances of each
+state estimate; off-diagonal: how errors are correlated). Each sample the
+uncertainty grows by the model step (process noise $Q_n$) and shrinks by the
+measurement update (sensor noise $R_n$, only in directions seen through $C_d$).
+Iterating to the fixed point gives the discrete algebraic Riccati equation
+\[
+  A_dPA_d^\top - P - A_dPC_d^\top\big(C_dPC_d^\top + R_n\big)^{-1}C_dPA_d^\top + Q_n = 0 .
+\]
+\texttt{idare(A,B,Q,R)} solves the \emph{control} (LQR) Riccati equation. By
+\emph{duality} the estimation equation has the same form with $A\to A_d^\top$,
+$B\to C_d^\top$, hence the call \texttt{idare(Ad', Cd', Qn, Rn)}.
+
+\subsection{Gain}
+\[
+  K = A_dPC_d^\top\big(C_dPC_d^\top + R_n\big)^{-1}\qquad (4\times3).
+\]
+$K$ is a ratio of ``how unsure the model is'' to ``how much the sensors are
+trusted'': large $P$ / small $R_n$ $\Rightarrow$ large $K$ (follow the sensors);
+small $P$ / large $R_n$ $\Rightarrow$ small $K$ (follow the model). Row 3 of $K$
+corrects $\hat v_{C_s}$ from the current and $v_o$ errors, in the proportions the
+cross-correlations in $P$ say are consistent.
+
+\paragraph{Notation.} In many textbooks $K$ is the \emph{filter} (update) gain
+$PC^\top(CPC^\top+R)^{-1}$ that corrects $\hat{\vect{x}}_{k|k}$. The predictor gain
+used here has an extra $A_d$ in front and produces $\hat{\vect{x}}_{k+1|k}$ directly,
+which suits an MPC with a one-sample computation delay.
+
+Since the model and the noise levels are constant, $P$ and $K$ are computed once,
+offline. Online the filter is a few multiply-adds per sample.
+
+\subsection{Current tuning and observer poles}
+Placeholders: $\sigma_i = 10$\,mA (each current), $\sigma_v = 20$\,mV ($v_o$),
+$Q_n = \operatorname{diag}(10^{-3},10^{-3},10^{-2},10^{-2})^2$.
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+ & matrix & $|z|$ & time constant $\tau = -T_s/\ln|z|$\\
+\midrule
+plant (open loop) & $A_d$ & 0.994 (pair), 0.983 (pair) & 1.7\,ms, 0.6\,ms\\
+observer & $A_d - KC_d$ & 0.930 (pair), 0.894, 0.613 & 140, 90, 20\,$\mu$s\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Implications.}
+\begin{itemize}
+  \item \textbf{Separation principle:} for the linear model the closed-loop poles are
+        $\{\text{controller poles}\}\cup\{\text{observer poles}\}$, so controller and
+        observer can be designed independently.
+  \item The observer must settle \emph{faster} than the controller (rule of thumb
+        2--5$\times$), otherwise the controller acts on stale estimates.
+  \item Faster is not free: a larger $K$ passes more sensor noise into
+        $\hat{\vect{x}}$ and then into the duty. $Q_n$ and $R_n$ are the tuning knobs;
+        the placeholder noise must be replaced with measured board noise.
+\end{itemize}
+\noindent\textbf{Superseded (2026-11-30):} $R_n$ is now measured (Sec.~\ref{sec:noise}) and
+$Q_n$ is chosen from the closed-loop margins (Sec.~\ref{sec:margins}). The separation
+principle holds for the poles but not for robustness: a filter that looks good on its
+own can leave the loop with almost no margin.
+
+%=====================================================================
+\section{MPC formulation}
+
+\subsection{Deviation variables and receding horizon}
+The MPC works on the deviation model, so $\delta\vect{x}=0$, $\delta d = 0$ means
+``at the operating point''. The reference $X$ is therefore $\delta\vect{x}_{ref}=0$
+(never plug in the absolute $X$). At every sample the MPC predicts $N_p$ steps ahead,
+optimises $N_u$ future duty moves, applies only the first one, and repeats with the
+new state estimate (\emph{receding horizon}). Current choice: $N_p = N_u = 30$
+(300\,$\mu$s).
+
+\subsection{Weights: Bryson's rule and what a tolerance means}
+\[
+  Q = \operatorname{diag}\!\left(\frac{1}{T_{iL1}^2},\ \frac{1}{T_{iL2}^2},\
+      \frac{1}{T_{vCs}^2},\ \frac{1}{T_{vo}^2}\right),\qquad R = \frac{1}{T_u^2}.
+\]
+The cost per step is then
+\[
+  \left(\tfrac{\delta i_{L1}}{T_{iL1}}\right)^2 + \left(\tfrac{\delta i_{L2}}{T_{iL2}}\right)^2
+  + \left(\tfrac{\delta v_{C_s}}{T_{vCs}}\right)^2 + \left(\tfrac{\delta v_o}{T_{vo}}\right)^2
+  + \left(\tfrac{\delta d}{T_u}\right)^2 ,
+\]
+i.e.\ every error measured \emph{in units of its tolerance}.
+\begin{itemize}
+  \item A tolerance is \textbf{not a dead band}: the controller corrects every error,
+        however small. It is the size of error considered ``equally bad'' across
+        variables, i.e.\ the exchange rate the optimiser uses to trade them.
+  \item Tolerances are in absolute units (A, V) because the model works in
+        deviations. A percentage is obtained by scaling with the operating point,
+        e.g.\ $T_{iL1} = 0.1\,X_1$.
+  \item The weights must be squared ($1/T^2$), otherwise the exchange-rate meaning
+        is lost.
+  \item The 4th state is $v_{C_o}$, not $v_o$; they differ only by the tiny ESR term.
+\end{itemize}
+
+\paragraph{Current values.}
+$T_{iL1} = 0.1X_1$, $T_{iL2} = 0.1X_2$, $T_{vCs} = 0.3X_3$, $T_{vo} = 0.01X_4$
+(0.2\,V), $T_u = 0.05$.
+
+\paragraph{Why $v_o$ tight and $v_{C_s}$ loose.} $v_o$ is the variable that matters.
+$v_{C_s}$ should be loose because (i) it is only an estimate, the noisiest of the four,
+so a tight weight would turn estimation noise into duty jitter; (ii) its correct value
+moves with $V_{in}$ ($v_{C_s}\approx V_{in}$ in steady state), so a tight weight around
+the old operating point would fight a physically correct change; (iii) it is not needed
+for stability: the $C_s$ resonance is seen strongly in the currents.
+
+\paragraph{The limit $R\to0$ ($T_u\to\infty$, ``duty is free'').}
+\begin{itemize}
+  \item The controller becomes (near) deadbeat: since the plant is controllable it can
+        zero all states in about 4 steps, which needs enormous duty swings (the smallest
+        controllability singular value is $2.9\times10^{-4}$).
+  \item Every bit of estimation noise is corrected at any cost, so it appears on the duty.
+  \item $H$ becomes ill-conditioned; \texttt{dlqr} refuses $R=0$.
+  \item With duty limits the result is bang-bang between $d_{min}$ and $d_{max}$.
+  \item The averaged small-signal model assumes small, slow duty changes, so it is no
+        longer valid.
+\end{itemize}
+$R$ is the aggressiveness knob: smaller $R$ means faster but noisier and more
+saturation-prone. It is never set to exactly 0.
+
+\subsection{Prediction matrices}
+Unrolling $\vect{x}_{k+1} = A_d\vect{x}_k + B_{dd}d_k + B_{vd}\,\delta V_{in}$ from
+$\vect{x}_0$ (with $\delta V_{in}$ held constant over the horizon):
+\begin{align*}
+  \vect{x}_1 &= A_d\vect{x}_0 + B_{dd}d_0 + B_{vd}\,\delta V_{in}\\
+  \vect{x}_2 &= A_d^2\vect{x}_0 + A_dB_{dd}d_0 + B_{dd}d_1 + (A_d+I)B_{vd}\,\delta V_{in}\\
+  \vect{x}_3 &= A_d^3\vect{x}_0 + A_d^2B_{dd}d_0 + A_dB_{dd}d_1 + B_{dd}d_2
+               + (A_d^2+A_d+I)B_{vd}\,\delta V_{in}
+\end{align*}
+Stacking $\mathbf{X} = [\vect{x}_1;\dots;\vect{x}_{N_p}]$ ($4N_p\times1$) and
+$\mathbf{U} = [d_0;\dots;d_{N_p-1}]$:
+\[
+\boxed{\ \mathbf{X} = \Phi\,\vect{x}_0 + \Gamma\,\mathbf{U} + \Gamma_v\,\delta V_{in}\ }
+\]
+\[
+\Phi = \begin{bmatrix} A_d\\ A_d^2\\ \vdots\\ A_d^{N_p}\end{bmatrix},\quad
+\Gamma = \begin{bmatrix}
+  B_{dd} & 0 & \cdots & 0\\
+  A_dB_{dd} & B_{dd} & \cdots & 0\\
+  \vdots & & \ddots & \vdots\\
+  A_d^{N_p-1}B_{dd} & A_d^{N_p-2}B_{dd} & \cdots & B_{dd}
+\end{bmatrix},\quad
+\Gamma_v = \begin{bmatrix} B_{vd}\\ (A_d+I)B_{vd}\\ \vdots\\ \sum_{j=0}^{N_p-1}A_d^jB_{vd}\end{bmatrix}.
+\]
+\begin{itemize}
+  \item $\Phi\vect{x}_0$ is the \textbf{free response}: where the states go with no inputs.
+        Block $i$ is $A_d^i$ ($4N_p\times4$ in total).
+  \item $\Gamma\mathbf{U}$ is the \textbf{forced response to the duty}: block $(i,j)$ is
+        $A_d^{i-j}B_{dd}$ for $j\le i$ and zero otherwise. Block lower-triangular because
+        future duties cannot affect past states (causality). This is the only part the MPC
+        chooses.
+  \item $\Gamma_v\delta V_{in}$ is the \textbf{forced response to $V_{in}$}, an input the
+        controller does not choose. Because $\delta V_{in}$ acts at every step, its
+        contributions are \emph{summed} into a single column: $\Gamma_v$ is the step response
+        to a 1\,V input step. Recursively, block $i$ = block $(i-1)$ + $A_d^{i-1}B_{vd}$, or
+        equivalently $S_i = A_dS_{i-1} + B_{vd}$ with $S_0 = 0$.
+\end{itemize}
+Including $\Gamma_v$ is \emph{feedforward}: the MPC reacts to a $V_{in}$ change before
+it shows in $v_o$. In the earlier script measured-$V_{in}$ feedforward made the
+$V_{in}$-step response worse, so it is kept switchable (pass $\delta V_{in}=0$).
+
+\paragraph{Check.} Simulating the model step by step from a random $\vect{x}_0$,
+random $\mathbf{U}$ and $\delta V_{in}=1$ agrees with
+$\Phi\vect{x}_0 + \Gamma\mathbf{U} + \Gamma_v\delta V_{in}$ to $7\times10^{-15}$.
+
+\paragraph{Later ($N_u<N_p$).} The duty is held after $N_u$ moves:
+$\mathbf{U} = M\mathbf{U}_c$, where $M$ is an identity whose last column repeats down.
+Then the last column of $\Gamma$ must collect all remaining contributions (the same
+summing idea as $\Gamma_v$).
+
+\subsection{From cost to quadratic program}
+\[
+  J = \sum_{i=1}^{N_p}\vect{x}_i^\top Q\,\vect{x}_i + \sum_{i=0}^{N_u-1} R\,d_i^2
+    = \mathbf{X}^\top\bar Q\,\mathbf{X} + \mathbf{U}^\top\bar R\,\mathbf{U},
+  \qquad \bar Q = I_{N_p}\otimes Q,\quad \bar R = R\,I_{N_u}.
+\]
+$\bar Q$ is block-diagonal with one $Q$ per step. The Kronecker product
+$A\otimes B$ replaces each element $a_{ij}$ by the block $a_{ij}B$, so
+$I_{N_p}\otimes Q$ puts $Q$ on the diagonal and zero blocks elsewhere.
+
+Substituting the prediction, with $\vect{c} = \Phi\vect{x}_0 + \Gamma_v\delta V_{in}$:
+\[
+  J = (\Gamma\mathbf{U}+\vect{c})^\top\bar Q(\Gamma\mathbf{U}+\vect{c}) + \mathbf{U}^\top\bar R\mathbf{U}
+    = \mathbf{U}^\top\underbrace{(\Gamma^\top\bar Q\Gamma + \bar R)}_{H}\mathbf{U}
+    + 2\mathbf{U}^\top\underbrace{\Gamma^\top\bar Q\,\vect{c}}_{\vect{f}}
+    + \underbrace{\vect{c}^\top\bar Q\vect{c}}_{\text{no }\mathbf{U}:\ \text{dropped}} .
+\]
+\begin{itemize}
+  \item $H$ depends only on model and weights: computed once, offline.
+  \item $\vect{f} = \Gamma^\top\bar Q(\Phi\vect{x}_0 + \Gamma_v\delta V_{in})$ changes every
+        sample. It is linear in $\vect{x}_0$ and $\delta V_{in}$, so
+        $\vect{f} = F\vect{x}_0 + F_v\delta V_{in}$ with $F$, $F_v$ precomputed.
+  \item \texttt{quadprog} minimises $\tfrac12\mathbf{U}^\top H_{qp}\mathbf{U} + \vect{f}_{qp}^\top\mathbf{U}$,
+        so it is called with $H_{qp} = 2H$, $\vect{f}_{qp} = 2\vect{f}$ (scaling both by the
+        same factor does not move the optimum).
+  \item Checks: $H$ symmetric (rounding makes it off by $\sim10^{-12}$, removed with
+        $(H+H^\top)/2$) and positive definite (smallest eigenvalue $\approx 106$).
+\end{itemize}
+
+\subsection{Unconstrained solution}
+With no constraints the minimum is where the gradient vanishes:
+\[
+  \nabla_{\mathbf{U}}J = 2H\mathbf{U} + 2\vect{f} = 0
+  \quad\Longrightarrow\quad
+  \mathbf{U}^* = -H^{-1}\vect{f}.
+\]
+(MATLAB: \texttt{-H\textbackslash f}, which solves $H\mathbf{U}=-\vect{f}$ without forming
+$H^{-1}$; faster and more accurate.)
+
+\subsection{Constraints}
+Every constraint must be written in terms of $\mathbf{U}$, the only decision variable:
+write the physical limit, substitute the prediction, move all $\mathbf{U}$-free terms to
+the right-hand side.
+
+\paragraph{Duty bounds (used).} $\mathbf{U}$ is $\delta d$, so
+$d_{min}\le D+\delta d_i\le d_{max}$ becomes
+\[
+  (d_{min}-D)\,\vect{1} \le \mathbf{U} \le (d_{max}-D)\,\vect{1},
+  \qquad d_{min}=0.05,\ d_{max}=0.75 .
+\]
+$d_{max}$ must stay below the peak of the non-ideal gain curve $v_o(d)$: past the peak
+more duty gives \emph{less} output, the plant gain changes sign and the controller
+pushes the wrong way. With the current parameters the peak is at $d\approx0.874$.
+
+\paragraph{State/output constraints (general form).} For a limit on a combination
+$S\mathbf{X}\le \vect{s}_{max}$ (e.g.\ $S = I_{N_p}\otimes[1\ 0\ 0\ 0]$ picks $i_{L1}$ at
+every step):
+\[
+  \underbrace{S\Gamma}_{A_{ineq}}\mathbf{U} \le
+  \underbrace{\vect{s}_{max} - S(\Phi\vect{x}_0 + \Gamma_v\delta V_{in})}_{\vect{b}_{ineq}} .
+\]
+$A_{ineq}$ is fixed; $\vect{b}_{ineq}$ depends on $\hat{\vect{x}}$ and is rebuilt each sample.
+Two-sided limits give two blocks of rows with opposite signs.
+
+\paragraph{Which constraints were considered.}
+\begin{center}
+\begin{tabular}{p{3.3cm}p{10.8cm}}
+\toprule
+Constraint & Decision\\
+\midrule
+Duty bounds & \textbf{Used.} Physical limit and gain-peak protection.\\
+$i_{L1}\le I_{max}$ & \textbf{Planned (soft).} Core saturation, MOSFET/shunt/INA240 range.
+  The model predicts the \emph{average} current, so
+  $I_{max} = I_{sat} - \Delta i/2 - \text{margin}$ with ripple
+  $\Delta i_{L1} = V_{in}DT_s/L_1\approx0.24$\,A, $\Delta i_{L2}\approx0.17$\,A. This is the
+  textbook advantage of MPC over a PI (no extra loop or anti-windup needed).\\
+CCM boundary $i_{L1}+i_{L2}\ge i_{min}$ & Only at light load or large load steps; keeps
+  predictions where the CCM model is valid. Not now.\\
+Duty rate $|\Delta d|\le\Delta_{max}$ & Optional; $R$ already penalises it softly.\\
+$|\delta v_o|\le\Delta V$ & \textbf{Rejected.} The cost already regulates $v_o$; a hard limit
+  is rarely active and risks infeasibility ($v_o$ cannot jump, so the first predicted steps
+  are almost fixed by the current state).\\
+Internal-mode limit & \textbf{Rejected.} After a load change the currents legitimately
+  settle at new values; a hard limit would fight that. Done as a cost term instead
+  (Sec.~\ref{sec:mode}).\\
+Equalities & None needed. Possible uses: modelling the delay ($d_0 = d_{prev}$) or a
+  terminal constraint $\vect{x}_{N_p}=0$ (often infeasible; the terminal cost does the
+  same job softly).\\
+\bottomrule
+\end{tabular}
+\end{center}
+Hard state constraints can make the QP infeasible (\texttt{exitflag} $\le 0$). The
+standard remedy is a soft constraint: a slack $\varepsilon\ge0$ added to the right-hand
+side and heavily penalised in the cost.
+
+\subsection{Reading the \texttt{quadprog} result}
+Example with a large test deviation ($\vect{x}_0$ = \texttt{rand}, up to 1\,A / 1\,V on
+every state):
+\[
+  \delta d_0^{QP} = -0.602,\qquad \delta d_0^{unc} = -0.827,\qquad d_{applied} = D + \delta d_0^{QP} = 0.05 .
+\]
+\begin{itemize}
+  \item The limits are enforced \emph{during} the optimisation; nothing is clipped
+        afterwards. $-0.602$ is a deviation; in absolute terms it is exactly $d_{min}$.
+  \item The unconstrained value corresponds to $d = -0.17$, impossible. It is shown only
+        as a reference: if QP $\approx$ unconstrained, no limit is active.
+  \item The bounded solution is \textbf{not} the unconstrained one clipped: the whole
+        sequence is re-optimised knowing the limits, so later moves may compensate for
+        the saturated ones.
+\end{itemize}
+Useful test states: $\vect{x}_0=0$ (must give $\mathbf{U}=0$); small random
+(QP = unconstrained); a physical case such as $\delta v_o=-0.5$\,V (first move must
+increase the duty); large random (limits engage).
+
+%=====================================================================
+\section{Unconstrained MPC as a state-feedback gain}
+
+\subsection{Gain extraction}
+Since $\vect{f}$ is linear in $\vect{x}_0$ and $\delta V_{in}$,
+\[
+  \mathbf{U}^* = -\underbrace{H^{-1}\Gamma^\top\bar Q\Phi}_{N_u\times4}\,\vect{x}_0
+                 -\underbrace{H^{-1}\Gamma^\top\bar Q\Gamma_v}_{N_u\times1}\,\delta V_{in}.
+\]
+Only the first move is applied, so only the \textbf{first row} matters:
+\[
+  \delta d_k = -K_{mpc}\,\hat{\vect{x}}_k - K_{ff}\,\delta V_{in},\qquad
+  K_{mpc}\ (1\times4),\quad K_{ff}\ (\text{scalar}).
+\]
+The unconstrained MPC is just a constant gain. A gain must not include the signal
+($\vect{x}_0$, $\delta V_{in}$); multiplying by it gives the \emph{response}, a vector.
+Convention: $\delta d = -K\vect{x}$, so the minus sign stays in the control law.
+
+\subsection{Closed-loop poles}
+With $\delta d = -K_{mpc}\vect{x}$ the plant becomes
+$\vect{x}_{k+1} = (A_d - B_{dd}K_{mpc})\vect{x}_k$. Note the two different closed-loop matrices:
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+ & gain & size & closed-loop matrix\\
+\midrule
+Kalman (estimate) & $K$ & $4\times3$ & $A_d - KC_d$\\
+MPC (plant) & $K_{mpc}$ & $1\times4$ & $A_d - B_{dd}K_{mpc}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{From $z$ to $s$}
+Discrete poles map as $z = e^{sT_s}$, hence $s = \ln(z)/T_s$:
+\[
+  \sigma = \frac{\ln|z|}{T_s}\ (\text{decay}),\qquad
+  \omega = \frac{\angle z}{T_s}\ (\text{oscillation}),\qquad
+  \omega_n = |s|,\qquad \zeta = -\frac{\operatorname{Re}s}{|s|}.
+\]
+A pole close to the unit circle is close to the imaginary axis (little damping); a small
+angle is a frequency well below Nyquist ($\angle z = \pi$ is 50\,kHz here).
+
+\paragraph{Worked example.} $z = 0.9787\pm j0.1555$: $|z| = 0.991$, $\angle z = 0.1576$\,rad.
+\[
+  s = \frac{-0.00904 \pm j0.1576}{10^{-5}} = -904 \pm j15\,760\ \text{rad/s},
+  \quad f_n = 2.51\ \text{kHz},\quad \zeta = 0.057,\quad \tau = 1.1\ \text{ms}.
+\]
+That is a 2.5\,kHz ringing that needs about $4\tau\approx4.4$\,ms (about 11 cycles) to
+settle. The open-loop resonance was $-609\pm j16\,627$ ($\zeta\approx0.037$), so this
+controller barely acts on it.
+
+\subsection{First results (diagonal $Q$, no mode term)}
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+case & fast pole & resonant pair ($f_n$, $\zeta$) & real pole\\
+\midrule
+$T_u = 0.2$, MPC $N_p=30$ & 0.068 & 0.991 (2.51\,kHz, 0.057) & 0.920\\
+$T_u = 0.2$, LQR (\texttt{dlqr}) & 0.068 & 0.982 (2.54\,kHz, 0.113) & 0.919\\
+$T_u = 0.05$, MPC $N_p=30$ & 0.423 & 0.991 (2.52\,kHz, 0.057) & 0.920\\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+  \item \textbf{Fast pole.} With $T_u=0.2$ one direction is corrected in less than one
+        sample ($\tau\approx3.7\,\mu$s, $\approx43$\,kHz). It is the optimum for those
+        weights (LQR has it too), but: the one-sample computation delay is not modelled
+        yet; the averaged model is only trustworthy up to about $f_s/10\approx10$\,kHz;
+        and a gain that strong passes noise to the duty. Reducing $T_u$ to 0.05 (larger $R$)
+        moved it to 0.42.
+  \item \textbf{Internal mode barely damped} ($\zeta = 0.057$, criterion $\zeta\ge0.3$).
+        Diagonal $Q$ does not target the resonance.
+  \item \textbf{MPC worse than LQR} on the resonance (0.057 vs 0.113): $N_p = 30$
+        (300\,$\mu$s) is short compared with the slow dynamics ($\sim$1.7\,ms) and there is
+        no terminal cost yet. With terminal cost $P_f$ from \texttt{dlqr} in the last block
+        of $\bar Q$, $K_{mpc}$ should equal $K_{lqr}$ (done in Sec.~\ref{sec:terminal}).
+\end{itemize}
+
+%=====================================================================
+\section{Internal-mode penalty}\label{sec:mode}
+
+\subsection{Common and internal modes}
+The two inductor currents can be viewed as two combinations:
+\begin{itemize}
+  \item \textbf{common mode} ($\approx i_{L1}+i_{L2}$): carries power to the output and
+        must be free to move with load and $V_{in}$ changes;
+  \item \textbf{internal (differential) mode} ($\approx i_{L1}-i_{L2}$): energy sloshing
+        between $L_1$, $C_s$ and $L_2$ without reaching the load: the $C_s$ resonance.
+\end{itemize}
+Penalising each current separately (diagonal $Q$) stiffens both modes; damping the
+oscillation that way also makes the power-carrying response slow. Penalising only the
+difference targets the oscillation alone. This is the thesis argument for MPC: it can
+damp the internal mode, which a $v_o$-only PI cannot.
+
+\subsection{Derivation}
+Define the mode as one number with a column vector $\vect{m}$:
+\[
+  e = \vect{m}^\top\delta\vect{x},\qquad \vect{m} = [1,\ -1,\ 0,\ 0]^\top
+  \ \Rightarrow\ e = \delta i_{L1} - \delta i_{L2}.
+\]
+Its cost is
+\[
+  w\,e^2 = w\,(\vect{m}^\top\vect{x})^\top(\vect{m}^\top\vect{x})
+  = \vect{x}^\top\big(w\,\vect{m}\vect{m}^\top\big)\vect{x},
+  \qquad w = \frac{1}{T_{mode}^2},
+\]
+so it is an extra matrix added to $Q$:
+\[
+  Q_{damp} = w\,\vect{m}\vect{m}^\top = w
+  \begin{bmatrix} 1 & -1 & 0 & 0\\ -1 & 1 & 0 & 0\\ 0&0&0&0\\ 0&0&0&0\end{bmatrix}.
+\]
+The off-diagonal $-w$ terms are what make it penalise the difference: when $i_{L1}$ and
+$i_{L2}$ move together the $+w$ and $-w$ contributions cancel; when they move apart they add.
+$Q_{damp}$ is symmetric positive semidefinite, which is all the QP needs.
+
+\paragraph{Pitfall.} For a \emph{column} $\vect{m}$ the outer product is $\vect{m}\vect{m}^\top$
+($4\times1$ times $1\times4$). $\vect{m}^\top\vect{m}$ is the scalar 2, and adding a scalar to a
+matrix in MATLAB adds it to \emph{every} entry, coupling all states arbitrarily.
+
+\paragraph{Variant.} $\vect{m} = [L_1,\ -L_2,\ 0,\ 0]^\top$ penalises the flux difference
+$L_1\delta i_{L1} - L_2\delta i_{L2}$, the combination that $v_{C_s}$ ties together in the
+reduced-model analysis. Same oscillation, different scaling of $T_{mode}$ (units V$\cdot$s).
+
+\subsection{Effect: sweep of $T_{mode}$}
+Current weights ($T_u = 0.05$, $N_p=N_u=30$, no terminal cost), $Q + Q_{damp}$ with
+$\vect{m}\vect{m}^\top$:
+\begin{center}
+\begin{tabular}{cccccc}
+\toprule
+$T_{mode}$ [A] & resonant $|z|$ & $f_n$ & $\zeta$ & fast pole & real pole\\
+\midrule
+$\infty$ (off) & 0.991 & 2.52\,kHz & 0.057 & 0.423 & 0.920\\
+0.1   & 0.983 & 2.54\,kHz & 0.108 & 0.418 & 0.922\\
+0.03  & 0.951 & 2.77\,kHz & 0.292 & 0.374 & 0.937\\
+\textbf{0.01}  & 0.919 & 3.22\,kHz & \textbf{0.420} & 0.203 & 0.956\\
+0.005 & 0.912 & 3.35\,kHz & 0.441 & 0.083 & 0.959\\
+0.002 & 0.909 & 3.39\,kHz & 0.447 & 0.016 & 0.961\\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+  \item $T_{mode}=0.01$\,A gives $\zeta = 0.42$, above the 0.3 criterion. (The earlier
+        thesis script landed at 0.0118\,A.)
+  \item Below about 0.005\,A there are diminishing returns: $\zeta$ saturates near 0.45 while
+        the fast pole heads back towards deadbeat.
+  \item Trade-off: the real pole slows from 0.920 to 0.956 ($\tau\approx0.22$\,ms). It is now
+        slower than the observer's 0.930 pair, satisfying ``observer faster than
+        controller''.
+  \item With the mode term doing the damping, $T_{iL1}$, $T_{iL2}$ can be loosened back so the
+        common mode stays free.
+  \item Caveat: after a load change $\delta i_{L1}\neq\delta i_{L2}$ in the new steady state,
+        so a very tight mode penalty slightly fights a legitimate shift (fixed by the target
+        calculation, Sec.~\ref{sec:load}).
+\end{itemize}
+
+%=====================================================================
+\section{Terminal cost}\label{sec:terminal}
+
+\subsection{Why a finite horizon is not enough}
+The MPC cost stops after $N_p$ steps, but the plant does not: whatever is left in
+$\vect{x}_{N_p}$ still has to be removed after the horizon, and the optimiser does not
+pay for it. With $N_p = 30$ (300\,$\mu$s) and slow dynamics of about 1.7\,ms, the
+optimiser ``ignores'' the tail and the resulting gain damps less than the LQR
+(Sec.~\ref{sec:mode}: $\zeta = 0.057$ vs $0.113$).
+
+\subsection{Derivation}
+Split the infinite-horizon cost at $N_p$:
+\[
+  J_\infty = \sum_{k=0}^{N_p-1}\big(\vect{x}_k^\top Q\vect{x}_k + R\,\delta d_k^2\big)
+  \;+\; \underbrace{\sum_{k=N_p}^{\infty}\big(\vect{x}_k^\top Q\vect{x}_k + R\,\delta d_k^2\big)}_{\text{tail}} .
+\]
+If after the horizon the optimal LQR law $\delta d = -K_{lqr}\vect{x}$ is used, the tail is a
+quadratic function of the state where the horizon ends,
+\[
+  \text{tail} = \vect{x}_{N_p}^\top P_f\,\vect{x}_{N_p},
+\]
+where $P_f$ is the solution of the control Riccati equation
+\[
+  P_f = A_d^\top P_f A_d - A_d^\top P_f B_{dd}\big(R + B_{dd}^\top P_f B_{dd}\big)^{-1}B_{dd}^\top P_f A_d + Q .
+\]
+\texttt{[Klqr, Pf] = dlqr(Ad, Bdd, Q+Q\_damp, Ru)} returns both. So replacing the last
+$Q$ block of $\bar Q$ with $P_f$ makes the finite-horizon cost \emph{equal} to the
+infinite-horizon one. Without active constraints the MPC is then exactly the LQR,
+for any $N_p$:
+\[
+  \bar Q = \operatorname{blkdiag}\big(\underbrace{Q+Q_{damp},\ \dots,\ Q+Q_{damp}}_{N_p-1},\ P_f\big).
+\]
+$P_f$ must use the same $Q+Q_{damp}$ and $R$ as the stage cost, otherwise the tail is
+priced with a different exchange rate.
+
+\paragraph{Pitfall.} $P_f$ has to be inserted into $\bar Q$ \emph{before} $H$ and
+$K_{mpc}$ are computed. Inserting it afterwards changes nothing (first attempt:
+$\|K_{mpc}-K_{lqr}\| = 2.3\times10^{-2}$, unchanged).
+
+\subsection{Result}
+$\|K_{mpc}-K_{lqr}\| = 3.7\times10^{-14}$ (rounding level). With the current parameters
+(Sec.~\ref{sec:params}) the closed-loop poles $\operatorname{eig}(A_d - B_{dd}K_{mpc})$ are
+\begin{center}
+\begin{tabular}{cccc}
+\toprule
+$z$ & $|z|$ & $\zeta$, $f_n$ & $\tau$\\
+\midrule
+0.945 & 0.945 & real & 177\,$\mu$s\\
+$0.895\pm j0.139$ & 0.906 & 0.54, 2.9\,kHz & 101\,$\mu$s\\
+0.198 & 0.198 & real & 6\,$\mu$s\\
+\bottomrule
+\end{tabular}
+\end{center}
+Consequence: the horizon length no longer changes the unconstrained gain; it only
+matters once constraints are active. A shorter horizon (e.g.\ $N_p=10$) is now cheap to
+try and makes the future QP much smaller.
+
+%=====================================================================
+\section{Parameter update}\label{sec:params}
+The winding resistances were changed to $r_{L1}=0.08\,\Omega$, $r_{L2}=0.35\,\Omega$.
+The operating point is now
+\[
+  D = 0.6386,\qquad X = [\,0.884\ \text{A},\ 0.500\ \text{A},\ 12.085\ \text{V},\ 20.000\ \text{V}\,]^\top .
+\]
+The numbers in Secs.~\ref{sec:terminal}--\ref{sec:simulink} use these values; earlier
+sections used the old ones. The gain peak of $v_o(d)$ is at $d\approx0.874$, so
+$d_{max}=0.75$ stays on the safe side.
+
+%=====================================================================
+\section{Load changes: why plain MPC leaves an offset}\label{sec:load}
+The load $R$ is not an input of the model; it sits inside $A$. After a load step:
+\begin{enumerate}
+  \item the true steady state moves (higher currents for 20\,V at lower $R$), but the
+        controller still drives $\delta\vect{x}\to0$, towards the old operating point;
+  \item the optimiser settles at a compromise between the weighted errors, leaving a
+        steady-state $v_o$ error;
+  \item the Kalman model is wrong as well, so $\hat{\vect{x}}$, and especially $\hat v_{C_s}$,
+        is biased, with no sensor to reveal it.
+\end{enumerate}
+Linear check with a 0.17\,A load step (40\,$\to\approx$30\,$\Omega$) and the law
+$\delta d = -K_{mpc}\vect{x}$: the output settles \textbf{1.92\,V low}. The fix has two parts:
+estimate the disturbance (Sec.~\ref{sec:offsetfree}) and move the reference to the new
+steady state (Sec.~\ref{sec:target}).
+
+%=====================================================================
+\section{Offset-free MPC: disturbance model}\label{sec:offsetfree}
+
+\subsection{Disturbances and $B_w$}
+Unknown effects are modelled as constant signals $\vect{w}$ that enter the state
+equations where a physical error would:
+\[
+  \dot{\vect{x}} = A\vect{x} + B_d\,\delta d + B_v\,\delta V_{in} + B_w\vect{w},
+  \qquad \vect{w} = [\,v_{L1},\ i_{C_s},\ i_{load}\,]^\top,
+\]
+\[
+  B_w = \begin{bmatrix} 1/L_1 & 0 & 0\\ 0 & 0 & 0\\ 0 & 1/C_s & 0\\ 0 & 0 & -1/C_o \end{bmatrix}.
+\]
+\begin{itemize}
+  \item $v_{L1}$: an unknown extra voltage in the $L_1$ loop (wrong $r_{L1}$, switch drop,
+        $V_{in}$ error): $L_1\,di_{L1}/dt$ gets $+v_{L1}$.
+  \item $i_{C_s}$: an unknown current into $C_s$ (wrong $C_s$, model mismatch in the
+        coupling path): $C_s\,dv_{C_s}/dt$ gets $+i_{C_s}$.
+  \item $i_{load}$: an extra load current taken from the output node:
+        $C_o\,dv_{C_o}/dt$ gets $-i_{load}$. A load step is exactly this.
+\end{itemize}
+The disturbance location matters. With no $v_{C_s}$ sensor, whatever mismatch the
+filter does not attribute to the right place ends up as a bias in $\hat v_{C_s}$.
+
+\subsection{Augmentation: $\vect{w}$ becomes a state}
+``Constant but unknown'' is written $\dot{\vect{w}} = 0$. Stacking $\vect{z} = [\vect{x};\vect{w}]$:
+\[
+  \begin{bmatrix}\dot{\vect{x}}\\ \dot{\vect{w}}\end{bmatrix}
+  = \underbrace{\begin{bmatrix} A & B_w\\ 0_{3\times4} & 0_{3\times3}\end{bmatrix}}_{A_{ac}}
+    \begin{bmatrix}\vect{x}\\ \vect{w}\end{bmatrix}
+  + \underbrace{\begin{bmatrix} B_d\\ 0\end{bmatrix}}_{B_{ac}}\delta d
+  + \begin{bmatrix} B_v\\ 0\end{bmatrix}\delta V_{in},
+  \qquad
+  \vect{y} = \begin{bmatrix} C_y & 0_{3\times3}\end{bmatrix}\vect{z} + D_d\,\delta d .
+\]
+$B_w$ is a ``$B$'' matrix in the physics (something entering the states), but since
+$\vect{w}$ is now a \emph{state} of the augmented model, $B_w$ moves into the augmented
+$A$. The lower blocks are zero (not $I$): $\dot{\vect{w}}=0$ in continuous time.
+
+\paragraph{Continuous first, then ZOH.} Augmenting the continuous model and calling
+\texttt{c2d} once gives the consistent discrete $B_{wd}$ for free. The exponential of a
+block upper-triangular matrix is
+\[
+  e^{A_{ac}T_s} = \begin{bmatrix} e^{AT_s} & \int_0^{T_s} e^{A\tau}d\tau\,B_w\\ 0 & I\end{bmatrix}
+  = \begin{bmatrix} A_d & B_{wd}\\ 0 & I\end{bmatrix},
+\]
+so the discrete augmented model is $\vect{w}_{k+1} = \vect{w}_k$ ($I$ appears only after
+discretisation) and $B_{wd}$ is read off the top-right block. (Exercise left to do by
+hand: derive this block structure and the $\hat{\vect{x}}/\hat{\vect{w}}$ split below.)
+
+\paragraph{Two models in the script.} The Kalman filter uses the 7-state augmented model
+($A_{da}$, $B_{dda}$, \dots); the MPC keeps the 4-state model ($A_d$, $B_{dd}$, \dots),
+because $\vect{w}$ cannot be controlled, only compensated.
+
+\subsection{Detectability}
+The filter can only estimate $\vect{w}$ if every disturbance leaves a distinct footprint
+in the measurements. The condition (Pannocchia--Rawlings) is
+\[
+  \operatorname{rank}\begin{bmatrix} I - A_d & -B_{wd}\\ C_d & 0\end{bmatrix} = n_x + n_w = 7 .
+\]
+It holds (rank 7). A consequence: at most as many disturbances as measurements
+($n_w\le n_y = 3$).
+
+\subsection{The filter splits into an observer plus an integrator}
+With the augmented gain $K = [K_x;\,K_w]$ and innovation
+$\vect{e}_k = \vect{y}_k - C_d\hat{\vect{x}}_k - D_{dd}\delta d_k$:
+\begin{align*}
+  \hat{\vect{x}}_{k+1} &= A_d\hat{\vect{x}}_k + B_{dd}\delta d_k + B_{vd}\delta V_{in} + B_{wd}\hat{\vect{w}}_k + K_x\vect{e}_k,\\
+  \hat{\vect{w}}_{k+1} &= \hat{\vect{w}}_k + K_w\vect{e}_k .
+\end{align*}
+The second line is a discrete integrator of the measurement error: $\hat{\vect{w}}$ keeps
+moving until the model explains the measurements. This is where the integral action
+of offset-free MPC lives (in the observer, not in the controller).
+
+\subsection{Tuning $Q_n$ for the disturbances}
+$Q_n$ for $\vect{w}$ says how fast the disturbances are allowed to change. Larger means a
+faster but noisier $\hat{\vect{w}}$. Chosen after a sweep:
+\[
+  Q_n = \operatorname{diag}\big(10^{-3},\,10^{-3},\,10^{-2},\,10^{-2},\ 3\!\cdot\!10^{-2},\,3\!\cdot\!10^{-3},\,3\!\cdot\!10^{-3}\big)^2 .
+\]
+Observer poles $|z|$: 0.628, $0.811$ (pair), $0.893$ (pair), 0.861, 0.834. The slowest
+($\tau\approx88\,\mu$s) is about twice as fast as the slowest controller pole
+(177\,$\mu$s), as the separation rule asks. The resulting std of $\hat v_{C_s}$ is about
+0.11\,V.
+
+\noindent\textbf{Superseded (2026-11-30):} with the measured $R_n$ this $Q_n$ leaves the
+closed loop with $M_s = 6.8$ (phase margin $9^\circ$); see Sec.~\ref{sec:margins} for the
+retuned value.
+
+\subsection{Check: load step on the linear model}
+Linear plant, noisy sensors, $w_{iload}$ set to 0.17\,A at $k = 400$ without telling the
+filter:
+\begin{itemize}
+  \item $\hat w_{iload}$ settles at 0.1703\,A (true 0.17) and is within 10\,\% after 19
+        samples (190\,$\mu$s);
+  \item the other two disturbance estimates stay near zero (0.005, 0.001): the step is
+        attributed to the right place;
+  \item $\hat v_{C_s}$ bias: 0.000\,V before the step, 0.009\,V after.
+\end{itemize}
+
+%=====================================================================
+\section{Offset-free MPC: target calculation}\label{sec:target}
+
+\subsection{Idea}
+Knowing $\hat{\vect{w}}$ is not enough: the controller must also know \emph{where} the
+converter has to sit so that $v_o=20$\,V with that disturbance. That is a new steady
+state $(\vect{x}_s, d_s)$, recomputed every sample.
+
+\subsection{Derivation}
+Two conditions:
+\begin{enumerate}
+  \item \textbf{Equilibrium} of the model with the current $\hat{\vect{w}}$ and $\delta V_{in}$
+        ($\vect{x}_{k+1} = \vect{x}_k = \vect{x}_s$):
+        \[
+          \vect{x}_s = A_d\vect{x}_s + B_{dd}d_s + B_{vd}\delta V_{in} + B_{wd}\hat{\vect{w}}
+          \ \Longrightarrow\
+          (I-A_d)\vect{x}_s - B_{dd}d_s = B_{wd}\hat{\vect{w}} + B_{vd}\delta V_{in}
+        \]
+        (4 equations).
+  \item \textbf{Output on target}: $C_{vo}\vect{x}_s + D_{vo}d_s = 0$, with $C_{vo} = C_d(3,:)$,
+        $D_{vo} = D_{dd}(3)$ (1 equation; replace 0 by $\delta v_{o,ref}$ for a setpoint change).
+\end{enumerate}
+Five unknowns, five equations:
+\[
+  \underbrace{\begin{bmatrix} I-A_d & -B_{dd}\\ C_{vo} & D_{vo}\end{bmatrix}}_{M\ (5\times5)}
+  \begin{bmatrix}\vect{x}_s\\ d_s\end{bmatrix}
+  = \underbrace{\begin{bmatrix} B_{wd} & B_{vd}\\ 0_{1\times3} & 0\end{bmatrix}}_{N\ (5\times4)}
+  \begin{bmatrix}\hat{\vect{w}}\\ \delta V_{in}\end{bmatrix}
+  \quad\Longrightarrow\quad
+  \begin{bmatrix}\vect{x}_s\\ d_s\end{bmatrix} = T\begin{bmatrix}\hat{\vect{w}}\\ \delta V_{in}\end{bmatrix},
+  \quad T = M^{-1}N .
+\]
+$M$ and $N$ are constant, so $T$ is computed offline; online it is one $5\times4$
+matrix-vector product.
+
+\subsection{Numbers}
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+case & $\delta i_{L1}$ & $\delta i_{L2}$ & $\delta v_{C_s}$ & $\delta v_{C_o}$ & $d_s$\\
+\midrule
+$w_{iload}=0.17$\,A & $+0.308$\,A & $+0.170$\,A & $+0.028$\,V & $-1.7$\,mV & $+0.0019$\\
+$\delta V_{in}=+1$\,V & $-0.075$\,A & 0 & $+1.01$\,V & 0 & $-0.0197$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Physical reading: after a load step $i_{L2}$ rises by exactly the extra load current and
+$i_{L1}$ by the extra input power; the duty only rises enough to cover the extra losses.
+$v_{C_o}$ drops 1.7\,mV because the ESR now carries more current. After a $V_{in}$ step
+$v_{C_s}$ follows $V_{in}$ (SEPIC: zero average voltage on $L_1$, $L_2$ forces
+$v_{C_s}\approx V_{in}$), $i_{L1}$ falls (same power at higher voltage) and the duty drops.
+
+\subsection{Control law}
+Regulate around the target instead of around $X$:
+\[
+  \delta d_k = d_s - K_{mpc}\big(\hat{\vect{x}}_k - \vect{x}_s\big).
+\]
+Same $K_{mpc}$: with $\tilde{\vect{x}} = \vect{x}-\vect{x}_s$, $\tilde d = \delta d - d_s$ and
+constant $\vect{w}$, $\delta V_{in}$, the disturbance and $V_{in}$ terms cancel against the
+equilibrium equation,
+\[
+  \tilde{\vect{x}}_{k+1} = A_d\tilde{\vect{x}}_k + B_{dd}\tilde d_k ,
+\]
+which is the original regulation problem. For the same reason the separate $V_{in}$
+feedforward $K_{ff}$ is dropped (\texttt{useff = 0}): $\delta V_{in}$ already enters through
+$T$, so adding $K_{ff}$ would count it twice.
+
+\subsection{Why the offset is exactly zero}
+In closed-loop steady state $\hat{\vect{w}}$ is constant, so $K_w\vect{e}=0$ and the innovation
+is zero: the model reproduces the measured outputs. The controller is at rest, so
+$\hat{\vect{x}} = \vect{x}_s$ and $\delta d = d_s$. The target forces the model's $v_o$
+deviation to zero, so the \emph{measured} $v_o$ is 20\,V, whatever the model error.
+
+\paragraph{Check.} Linear closed loop with the true $\vect{w}$ (0.17\,A load step, 30\,ms):
+$v_o$ deviation $-6\times10^{-16}$\,V with the target, against $-1.92$\,V with the old law.
+Full linear loop (plant + 7-state filter + target + $K_{mpc}$): slowest pole $|z| = 0.945$,
+the same as without $\hat{\vect{w}}$, so the extra layer is stable on paper.
+
+%=====================================================================
+\section{Simulink implementation (\texttt{MPC\_simulation.slx})}\label{sec:simulink}
+
+\subsection{Structure}
+The simulation plays the role of the microcontroller.
+\begin{itemize}
+  \item \textbf{Plant:} Simscape switched SEPIC (ideal switch with $R_{ds,on}$, PWL diode,
+        inductor DCRs, shunts, capacitor ESRs). $V_{in}$ step 12$\to$14\,V at 20\,ms.
+  \item \textbf{Sensors:} ZOH blocks for $i_{L1}$, $i_{L2}$, $v_o$, $V_{in}$ (and $v_{C_s}$ only
+        for plotting). The operating point is subtracted to get deviations.
+  \item \textbf{Kalman block:} MATLAB Function \texttt{kalman\_pred(y, dd, dVin, kf)} with the
+        matrices passed as a Parameter struct, a persistent $\hat{\vect{z}}$, and the
+        steady-state gain (no online $P$ update: $P$ converges to the same value
+        regardless of the data).
+  \item \textbf{Controller block:} splits $\hat{\vect{z}}$ into $\hat{\vect{x}}$ and $\hat{\vect{w}}$,
+        applies $T$ and the control law of Sec.~\ref{sec:target}, adds $D$, clamps to
+        $[0.05,\,0.75]$. The clamped duty (minus $D$) goes back to the filter.
+  \item \textbf{PWM:} carrier comparison: sawtooth $0\to1$ over $T_s$, switch on while
+        $d >$ carrier, i.e.\ from $kT_s$ to $kT_s + dT_s$.
+\end{itemize}
+
+\subsection{Start-up limit cycle}
+First runs showed what looked like noise: in fact a 3\,kHz limit cycle, the duty at a
+limit 91\,\% of the time, $v_o$ swinging between $-4$ and 0\,V around 20\,V and $\hat w_{vL1}$
+between $-5$ and $+30$\,V. Since the linear loop is stable (max $|z| = 0.945$), the cause
+had to be large-signal:
+\begin{itemize}
+  \item the Simscape plant started at 0\,A / 0\,V, while the filter starts at
+        $\hat{\vect{z}} = 0$ (``at $X$'') and the controller is designed for small deviations;
+  \item the first innovation threw $\hat w_{vL1}$ to $-5$\,V, the duty saturated, and the
+        plant was driven far outside the linear model into a saturated oscillation it
+        never left.
+\end{itemize}
+\textbf{Fix (simulation):} initial conditions of $L_1$, $L_2$, $C_s$, $C_o$ set to $X$.
+The duty then settles at 0.638 and $v_o$ at exactly 20\,V, with no change to the sensor
+noise tuning. \textbf{On hardware} the converter does start from 0\,V, so it will need a
+soft start (ramp the $v_o$ reference, or run open loop near $D$ and enable the MPC near
+20\,V) and/or freezing $\hat{\vect{w}}$ while the duty is saturated.
+
+\subsection{Sampling instant}
+Sampling at $t = kT_s$ hits the switching instant, where the ripple is at an extreme:
+\begin{itemize}
+  \item $i_{L1}$ is at its valley: measured 0.760\,A, average 0.878\,A;
+  \item $v_{C_s}$ is at its peak. During the on-time $C_s$ discharges into $L_2$, so
+        \[
+          \Delta v_{C_s} \approx \frac{i_{L2}\,D\,T_s}{C_s} = \frac{0.5\cdot0.638\cdot10\,\mu\text{s}}{4.7\,\mu\text{F}}
+          \approx 0.68\ \text{V p-p},
+        \]
+        and the sample is about 0.34\,V above the average. (The averaged-model estimate
+        $\hat v_{C_s}$ was in fact within 20\,mV of the true average; the apparent
+        ``offset'' came from comparing it with the peak sample.)
+\end{itemize}
+The averaged model describes cycle averages, so the samples should be cycle averages.
+During the on-time $i_{L1}$, $i_{L2}$ and $v_{C_s}$ ramp linearly, and the midpoint of a
+linear ramp is its average: sample at \textbf{mid on-time}, $t = kT_s + DT_s/2$
+(about 3.2\,$\mu$s). It is also the quietest point on hardware (away from switching
+ringing) and the F28379D ePWM can trigger the ADC there directly.
+
+\paragraph{Timing.} Only moving the sensor sampling (option A) breaks the loop: the filter
+still runs at $kT_s$ and pairs a measurement from the middle of the previous period with
+the current duty, so the model's timing is off by more than half a period. The working
+arrangement (option B) copies what the DSP does in each period $k$:
+\begin{enumerate}
+  \item the ADC samples at mid on-time;
+  \item the filter updates with $\vect{y}_k$ and $\delta d_k$ (the duty applied in this period)
+        and outputs $\hat{\vect{z}}_{k+1|k}$ straight away;
+  \item the controller computes $d_{k+1}$ from $\hat{\vect{z}}_{k+1|k}$;
+  \item $d_{k+1}$ waits in the shadow register and reaches the PWM at $(k+1)T_s$.
+\end{enumerate}
+This is exactly the predictor form of the filter, and it leaves
+$T_s - DT_s/2\approx6.8\,\mu$s for the computation on the DSP. In Simulink: sensor ZOHs and
+both MATLAB Function blocks at sample time \texttt{[Ts, D*Ts/2]}; the Kalman block updates
+first and then outputs (direct feedthrough on); a ZOH at \texttt{Ts} (``shadow register'')
+and a Memory block (one solver step, at most 100\,ns, to break the algebraic loop through
+the Simscape network) sit between the controller and the PWM. The duty fed back to the
+filter is taken after the shadow register. The fixed offset uses the nominal $D$; with
+the duty at 0.60 the sample is about 0.2\,$\mu$s from the true midpoint, which is
+negligible.
+
+\noindent\textbf{Correction (2026-11-30):} the Memory block did \emph{not} delay by one
+solver step. Placed after the shadow-register ZOH it inherited $T_s$ and delayed the
+duty by a whole period, so the PWM received $d_{k+2}$ instead of $d_{k+1}$. This caused a
+15\,kHz limit cycle; see Sec.~\ref{sec:timingbug}, which also gives the corrected loop
+breaks.
+
+\begin{center}
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+ & sample at $kT_s$ & A: shift sensors only & B: DSP-like timing\\
+\midrule
+duty at limits & 0\,\% & 48\,\% & 0\,\%\\
+$v_o$ deviation & 0.000 & $-1.0$\,V & 0.000\\
+$i_{L1}$ true avg / measured & 0.878 / 0.760 & -- & 0.885 / 0.885\\
+$v_{C_s}$ true avg / $\hat v_{C_s}$ & 12.076 / 12.056 & 12.08 / 12.94 & 12.076 / 12.071\\
+$\hat{\vect{w}}$ & $[-0.004,\,-0.010,\,-0.075]$ & -- & $[-0.005,\,0.0005,\,0.0004]$\\
+$V_{in}$ step: $v_o$ dip / settling & $-0.98$\,V / 0.8\,ms & $-2.7$\,V / 3.1\,ms & $-1.00$\,V / 0.8\,ms\\
+\bottomrule
+\end{tabular}
+\end{center}
+With option B the measured $i_{L1}$ equals the true average and $\hat{\vect{w}}$ drops to
+almost zero: before, part of $\hat{\vect{w}}$ was absorbing the sampling bias rather than a
+real disturbance. $v_o$ is exactly 20\,V before and after the $V_{in}$ step (duty
+0.639$\to$0.602). Remaining: after the step $\hat v_{C_s}$ is 0.12\,V below the true average
+(13.97 vs 14.09\,V), model mismatch shared among the $\hat w$'s; it does not affect $v_o$.
+
+\paragraph{Observation.} With sampling at $kT_s$, the duty dipped to 0.17 for one sample at
+the $V_{in}$ step: the ideal 2\,V step makes $\vect{x}_s$ jump ($v_{C_s}$ target $+2$\,V) and
+$K_{mpc}$ reacts to the sudden $\hat{\vect{x}}-\vect{x}_s$ gap. A real $V_{in}$ change is
+slower; if needed, filter $\delta V_{in}$ or ramp it into the target.
+
+%=====================================================================
+\section{Measured sensor noise ($R_n$)}\label{sec:noise}
+\paragraph{Capture.} Firmware \texttt{sepic\_duty} records 2000 consecutive ADC samples (one
+per PWM period, 100\,kHz) of $i_{L1}$, $i_{L2}$, $v_{C_s}$, $v_o$ and sends them over serial
+(\texttt{micro/tools/sepic\_capture.py} saves \texttt{.mat}/\texttt{.csv} in
+\texttt{micro/data/noise}). First capture: 2026-11-23, duty 0.638, converter running.
+
+\paragraph{Estimator (\texttt{meas\_noise.m}).} Three estimates of $\sigma$ per channel:
+plain std; robust $\sigma = 1.4826\cdot\operatorname{median}|x-\operatorname{median}(x)|$
+(the std a Gaussian would have, ignoring outliers); and
+$\operatorname{std}(\Delta x)/\sqrt2$ (ignores slow drift). The robust one is used. The
+quantisation floor is one count over $\sqrt{12}$.
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+ & mean & std & robust $\sigma$ & quant.\ floor & spikes ($>5\sigma$)\\
+\midrule
+$i_{L1}$ & 0.877\,A & 4.11\,mA & \textbf{4.34\,mA} & 0.21\,mA & 0\\
+$i_{L2}$ & 0.560\,A & 2.62\,mA & \textbf{2.17\,mA} & 0.21\,mA & 2\\
+$v_o$    & 20.10\,V & 79.1\,mV & \textbf{36.6\,mV} & 2.4\,mV & 40 (2\,\%)\\
+\bottomrule
+\end{tabular}
+\end{center}
+\[
+  R_n = \operatorname{diag}\big(0.00434,\ 0.00217,\ 0.0366\big)^2 .
+\]
+\begin{itemize}
+  \item The spectra are flat (white noise), as the Kalman filter assumes.
+  \item Compared with the placeholders (10, 10\,mA, 20\,mV) the currents are 2--5$\times$
+        quieter and $v_o$ about 2$\times$ noisier.
+  \item $v_o$ has switching spikes (up to $-1.8$\,V in 2\,\% of samples), hence the robust
+        estimate. On hardware: RC at the ADC pin, or reject samples whose innovation
+        exceeds about $5\sigma$.
+  \item $v_{C_s}$ read 0 on every sample (not connected). $i_{L2}$ reads 12\,\% above the
+        model (INA240 zero not calibrated, or the load is not exactly 40\,$\Omega$).
+\end{itemize}
+Sensor noise gives $R_n$ only. $Q_n$ (how wrong the model is from sample to sample) is a
+tuning choice; with $R_n$ fixed, the ratio $Q_n/R_n$ sets the filter gain.
+
+\paragraph{Kalman test with measured noise.} The test loop must inject the same noise the
+filter assumes (\texttt{sqrt(diag(Rn)).*randn(3,1)}). With the old placeholders still
+injected, the filter trusted the currents too much and the $v_{C_s}$ MSE was
+$2.4\cdot10^{-2}$\,V$^2$. With matched noise it is $1.3\cdot10^{-3}$, and
+$9.2\cdot10^{-4}$ (rms 30\,mV) with the retuned $Q_n$ of Sec.~\ref{sec:margins}.
+
+%=====================================================================
+\section{Loop margins: filter and controller together}\label{sec:margins}
+\subsection{Why the filter MSE is not enough}
+After $R_n$ was measured, the Simulink loop oscillated rail to rail ($d$ between 0.05 and
+0.75), even when started at $X$. The Kalman test has no feedback, so it cannot show this.
+The right check is the loop broken at the duty. With
+$\delta d = K_z\,\hat{\vect{z}}$, $K_z = [-K_{mpc},\ T_{d,w} + K_{mpc}T_{x,w}]$ (the target
+calculation included), the controller from $\vect y$ to $\delta d$ is
+\[
+  C(z):\quad \hat{\vect z}_{k+1} = (A_{da} - KC_{da} + (B_{da}-KD_{da})K_z)\,\hat{\vect z}_k + K\vect y_k,
+  \qquad \delta d_k = K_z\hat{\vect z}_k ,
+\]
+and the loop gain is $L = -C\,P$ with $P = (A_d, B_d, C_d, D_d)$. The single robustness
+number used from here on is the peak sensitivity
+\[
+  M_s = \max_\omega \left|\frac{1}{1+L(e^{j\omega T_s})}\right| ,
+\]
+the inverse of the shortest distance from the Nyquist curve to $-1$. $M_s<2$ guarantees
+$\text{GM}>2$ and $\text{PM}>29^\circ$ and covers all crossovers at once. (Individual
+margins were ambiguous here: several crossovers, and phase margins reported as negative
+on loops that are stable.) \texttt{MPC\_vcs.m} now prints $M_s$ at the end.
+
+\subsection{Diagnosis}
+Old $Q_n$ with measured $R_n$: closed loop stable (max $|z| = 0.945$) but
+$\text{PM} = 9^\circ$, $M_s = 6.8$, and a \emph{lower} gain margin of 0.86, i.e.\ the loop is
+only \textbf{conditionally stable}: it goes unstable if its gain \emph{drops}. Duty
+saturation does exactly that (it lowers the effective gain), so once the duty touched a
+limit the loop locked into the oscillation. Measuring $R_n$ did not cause this, it exposed
+it: smaller $R_n$ means larger $Q_n/R_n$, a faster observer, and more controller gain near
+Nyquist, where the plant has the most phase lag. The MPC weight $T_u$ (0.05 to 0.5)
+changed nothing; $Q_n$ is the knob.
+
+\subsection{Retuning $Q_n$}
+Scaling the state part ($i_{L1},i_{L2},v_{C_s},v_o$) and the disturbance part ($\vect w$)
+separately, with the plant linearised at 20, 16 and 12\,V:
+\begin{center}
+\begin{tabular}{cc|ccc|c}
+\toprule
+$\vect x$ scale & $\vect w$ scale & $M_s$ 20\,V & 16\,V & 12\,V & slowest observer pole ($\tau$)\\
+\midrule
+1   & 1   & 6.79 & 32.4 & unstable & 0.820 (5 samples)\\
+1   & 0.3 & 2.23 & 2.10 & 2.93 & 0.956 (22)\\
+1   & 0.1 & 2.00 & 1.71 & 1.87 & 0.985 (67)\\
+0.3 & 0.3 & 2.58 & 2.69 & 3.12 & 0.915 (11)\\
+\textbf{0.3} & \textbf{0.1} & \textbf{1.36} & \textbf{1.31} & \textbf{1.80} & \textbf{0.945 (18)}\\
+0.1 & 0.1 & 1.42 & 1.37 & 1.74 & 0.951 (20)\\
+\bottomrule
+\end{tabular}
+\end{center}
+The disturbance states are integrators and cost the most phase, so they need the larger
+reduction. Chosen:
+\[
+  Q_n = \operatorname{diag}\big(3\!\cdot\!10^{-4},\,3\!\cdot\!10^{-4},\,3\!\cdot\!10^{-3},\,3\!\cdot\!10^{-3},\ 3\!\cdot\!10^{-3},\,3\!\cdot\!10^{-4},\,3\!\cdot\!10^{-4}\big)^2 ,
+\]
+which gives $M_s = 1.36$, observer poles $|z|\le 0.945$ ($\tau\approx 18$ samples, about
+as fast as the slowest MPC pole). The price is slower disturbance estimation; the
+Simulink results below show it is still fast enough. Rule from now on: any change to $Q$,
+$R_u$, $Q_n$ or $R_n$ must keep $M_s<2$.
+
+%=====================================================================
+\section{Simulink timing artifacts}\label{sec:timingbug}
+\subsection{One period of extra delay (15\,kHz ripple)}
+With the retuned $Q_n$ the rail-to-rail oscillation was gone, but a ripple remained: 14.6\,kHz
+(6.85 samples per cycle), duty $\pm0.09$, at $d_{max}$ 19\,\% of the time, $i_{L1}$ 0.3\,A
+p-p, $\hat{\vect w}$ flat. Experiments in Simulink:
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+change & std of duty & conclusion\\
+\midrule
+baseline & 0.090 & --\\
+$d_{max}$ 0.75 $\to$ 0.95 & 0.254 & unstable; saturation only caps it\\
+filter gain $K\times0.5$ & 0.090 & not the filter tuning\\
+MPC gain $K_{mpc}\times0.5$ & 0 & loop-gain problem\\
+\bottomrule
+\end{tabular}
+\end{center}
+The averaged linear model and an \emph{exact} sampled-data model (switched equations over
+one period, linearised around the periodic steady state, sampled at the real ADC
+instant) both gave a stable loop with $M_s\approx1.4$. A plain MATLAB simulation of the
+exact switched converter with the same filter, MPC and clamp reproduced the ripple only
+with the Simulink timing:
+\begin{itemize}
+  \item \textbf{intended} (and the DSP): sample at mid on-time of $k$, compute, apply at
+        $k+1$: $u_{k+1} = v_k$;
+  \item \textbf{Simulink}: the shadow-register ZOH samples $v_k$ at $(k+1)T_s$, and the
+        Memory after it (inheriting $T_s$) outputs it one period later: $u_{k+1} = v_{k-1}$.
+\end{itemize}
+The filter is fed the applied duty, so it stays consistent, but $K_{mpc}$ was designed
+for one period less delay. In the linear loop with the delay placed correctly (also on
+the filter's duty input), one extra period gives an unstable pair at
+\textbf{15.0\,kHz, $|z| = 1.026$}, matching the ripple (two extra periods: 1.20 at
+10.2\,kHz). The DSP does not have this delay: the ISR finishes about 3\,$\mu$s after the
+mid-on sample and CMPA's shadow register loads at the next period.
+
+\subsection{Gate-edge jitter (1--2\,kHz wobble)}
+The first fix moved the loop break onto the gate signal (Memory with continuous sample time,
+one solver step $\le100$\,ns). That removed the ripple but delayed each PWM edge to the
+next solver step: up to 1\,\% duty quantisation. At $V_{in}=14$\,V both the MPC and the PI
+then hunted in a small 1--2\,kHz limit cycle (40\,mV p-p, duty std $4\cdot10^{-4}$), the
+classic quantisation limit cycle of a loop with integral action. The converter alone at a
+fixed duty settles completely, which ruled out the plant.
+
+\subsection{Final loop breaks}
+Three Simulink-level algebraic loops exist; each is now broken with a Memory at the
+\emph{solver} rate, where a one-step delay ($\le100$\,ns) has no effect:
+\begin{enumerate}
+  \item converter $\to$ sensors $\to$ filter $\to$ MPC $\to$ PWM: Memory before each sensor
+        ZOH ($i_{L1}$, $i_{L2}$, $v_o$, $v_{C_s}$, $V_{in}$); the samples are at most 100\,ns
+        old and the gate edges stay exact;
+  \item MPC $\to$ shadow register $\to$ duty $\to$ filter duty input $\to$ MPC: Memory on the
+        filter's duty input (initial value $D$), so it still reads the current period's
+        duty;
+  \item (start-up copy only) supervisor reference $r$ $\to$ MPC $\to$ supervisor: Memory on $r$.
+\end{enumerate}
+The period-delay Memories in the MPC and PI duty paths are removed. Result, starting at
+$X$: duty flat in steady state, $v_o = 20.000$\,V, no residual oscillation at
+$V_{in}=12$ or 14\,V.
+
+%=====================================================================
+\section{Start-up from 0\,V}\label{sec:startup}
+\subsection{Why the plant initial conditions mattered}
+Model, filter and MPC are linear around $(X, D)$. Starting from 0 means
+$\delta v_o=-20$\,V: the duty saturates, the bilinear plant is far from the linearisation,
+and $\hat{\vect w}$ absorbs large model errors. The ``start-up limit cycle'' of
+Sec.~\ref{sec:simulink} was most likely the low-margin loop of Sec.~\ref{sec:margins}
+triggered by that saturation; initial conditions at $X$ avoided the trigger, not the cause.
+The filter's own initial condition hardly matters: it forgets an initial error with
+$\tau\approx18$ samples.
+
+\subsection{Range of one design}
+The 20\,V design (filter and MPC) against the plant linearised at other $v_o$ (40\,$\Omega$):
+\begin{center}
+\begin{tabular}{rccc}
+\toprule
+$v_o$ & $D$ & mode & $M_s$\\
+\midrule
+2--6\,V & 0.19--0.36 & CCM & unstable\\
+8\,V & 0.423 & CCM & 33\\
+10\,V & 0.475 & CCM & 3.6\\
+12\,V & 0.518 & CCM & 1.80\\
+16\,V & 0.587 & CCM & 1.31\\
+20\,V & 0.639 & CCM & 1.36\\
+26\,V & 0.697 & CCM & 1.56\\
+\bottomrule
+\end{tabular}
+\end{center}
+Below about 1--2\,V the converter enters DCM (inductor currents reach zero) and the model
+is invalid. Load resistance (20--80\,$\Omega$) barely changes $M_s$. Setpoints between
+about 12 and 26\,V need no redesign: the reference enters the target calculation,
+$[\vect x_s; d_s] = T[\hat{\vect w};\delta V_{in}] + T_r r$ with $T_r = M^{-1}[0;0;0;0;1]$,
+and the disturbance states absorb the linearisation error, so $v_o$ still ends exactly at
+the reference. A wider range would need gain scheduling (several designs, re-referencing
+$\hat{\vect x}$ when switching).
+
+\subsection{Simulation (\texttt{MPC\_startup.slx}, \texttt{startup\_compare.m})}
+A copy of the model with all states at 0, $V_{in}$ applied at $t=0$, and a supervisor block
+between controllers and PWM. Gate off for 2\,ms: $C_s$ precharges through
+$L_1$--$C_s$--$L_2$ and rings at $1/(2\pi\sqrt{(L_1+L_2)C_s}) \approx 2.6$\,kHz with
+$v_{C_s}$ peaking at 20.4\,V (almost $2V_{in}$; $C_s$ must be rated for it); $v_o$ picks up
+about 3\,V through the diode.
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+mode & peak $i_{L1}$ & $v_o$ within 1\,\% after & MPC on at\\
+\midrule
+0: MPC from 2\,ms & 1.28\,A & 2.9\,ms & 2\,ms\\
+1: duty ramp 0$\to D$ (10\,ms), then MPC & 1.22\,A & 12.1\,ms & 12\,ms\\
+2: MPC, reference ramp 0$\to$20\,V & 1.22\,A & 12.2\,ms & 2\,ms\\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}
+\includegraphics[width=\linewidth]{startup_modes.png}
+\end{center}
+All three converge with the timing fixes, but modes 0 and 2 pass the MPC through the
+unstable range: mode 2 shows a growing wobble below about 8\,V that the ramp carries
+through. That margin is not one to rely on with real noise and parasitics; with the
+old timing, modes 0 and 2 locked at 17.8\,V.
+
+\subsection{Chosen sequence (hardware)}
+\begin{enumerate}
+  \item DSP powered first, PWM forced low, then $V_{in}$ (no gate pull-downs on the board).
+  \item Open loop: duty set manually over serial; the filter runs all the time, fed the
+        applied duty, so $\hat{\vect z}$ has converged before the MPC is enabled.
+  \item MPC on by a manual switch, with an interlock: refused unless $v_o>12$\,V (where
+        $M_s\le1.8$).
+  \item MPC off: hold the last applied duty, so neither transition makes the duty jump.
+  \item Overcurrent trip active throughout ($i_{L1}$ ADC range ends at $+1.35$\,A).
+\end{enumerate}
+
+%=====================================================================
+\section{PI baseline}\label{sec:pi}
+\subsection{Retune with the computation delay}
+The PI (Simulink PID block: discrete, forward Euler, clamping anti-windup, limits
+$d_{min}-D$, $d_{max}-D$) was designed with \texttt{pidtune} on $G = $ duty$\to v_o$
+\emph{without} the one-period delay that the real loop and the MPC have. Now it is designed on
+$G_d = G\,z^{-1}$ with a $60^\circ$ phase-margin target:
+\begin{center}
+\begin{tabular}{rcccc}
+\toprule
+crossover & GM & $M_s$ & $V_{in}$ step settles & load step settles\\
+\midrule
+40\,Hz & 7.30 & 1.16 & 11.2\,ms & 2.6\,ms\\
+\textbf{100\,Hz} & \textbf{2.95} & \textbf{1.52} & \textbf{5.1\,ms} & \textbf{3.0\,ms}\\
+150\,Hz (old) & 1.99 & 2.01 & 6.1\,ms & 3.7\,ms\\
+300\,Hz & 1.08 & 14 & -- & --\\
+400--700\,Hz & \multicolumn{4}{c}{unstable}\\
+\bottomrule
+\end{tabular}\\[2pt]
+{\small settling times from the linear model, to within 1\,\% of 20\,V}
+\end{center}
+A PI on $v_o$ alone cannot damp the 0.93\,kHz resonance, so its \emph{gain} margin limits
+it and a lower crossover is both safer and faster to settle. Chosen: 100\,Hz,
+$K_p = 3.56\cdot10^{-5}$, $K_i = 7.11$, $M_s=1.52$ (same rule $M_s<2$ as the MPC, for a fair
+comparison). The design is nearly a pure integrator ($T_i = 5\,\mu$s).
+
+\subsection{Comparison (\texttt{MPC\_simulation.slx})}
+$V_{in}$ 12$\to$14\,V at 20\,ms, load 40$\to$30\,$\Omega$ at 40\,ms, starting at $X$:
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & MPC & PI (retuned)\\
+\midrule
+$V_{in}$ step: peak / within 1\,\% & $\mathbf{-1.00}$\,\textbf{V / 0.61\,ms} & $+5.17$\,V / 4.78\,ms\\
+load step: peak / within 1\,\% & $-1.06$\,V / \textbf{0.96\,ms} & $-1.08$\,V / 1.85\,ms\\
+steady state & flat, 20.000\,V & flat, 20.000\,V\\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}
+\includegraphics[width=\linewidth]{pi_vs_mpc.png}
+\end{center}
+These numbers replace all earlier PI--MPC comparisons, which were measured with the extra
+period of delay (and, briefly, the gate jitter) on both controllers. On the $V_{in}$ step
+the MPC has 5$\times$ less overshoot and recovers 8$\times$ faster, partly because it uses the
+measured $V_{in}$ and damps the internal mode; on the load step the dip is the same and the
+MPC recovers twice as fast. At the $V_{in}$ step the MPC duty drops to $d_{min}$ for one
+sample (the measured 2\,V jump goes straight into the target calculation). The board has no
+$V_{in}$ sensor ($\delta V_{in}=0$, the $v_{L1}$ disturbance state absorbs it), but this
+one-sample saturation is a natural first case for constraints.
+
+%=====================================================================
+\section{Notes for the DSP and for constraints}\label{sec:dspnotes}
+\paragraph{Cost of the current controller.} Everything heavy is offline. Per sample:
+filter $\hat{\vect z}^+ = (A_{da}-KC_{da})\hat{\vect z} + (B_{da}-KD_{da})\delta d + B_{va}\delta V_{in}
++ K\vect y$ (about 85 multiply-adds with the matrices combined offline), target $T[\hat{\vect w};\delta V_{in}]$
+(20), gain and clamp (about 10): about 115 multiply-adds, roughly 1.5--3\,$\mu$s on the
+F28379D (200\,MHz, FPU), within the 10\,$\mu$s period. Matrices go to a generated
+\texttt{mpc\_params.h}. Before running it: align the ADC trigger with mid on-time (the
+firmware triggers at CTR\,=\,PRD), zero the INA240s, and use the sequence of
+Sec.~\ref{sec:startup}.
+
+\paragraph{Constraints.} Without active constraints $K_{mpc}=K_{lqr}$ and the MPC is an
+LQR with a Kalman filter. With constraints the optimal law is piecewise affine and must be
+found each sample (online QP) or precomputed (explicit MPC). Cheap special case:
+$N_u=1$. With input bounds only, the exact solution is the unconstrained duty clipped to the
+bounds; with state constraints such as $i_{L1}\le1.2$\,A over the horizon, each predicted
+$i_{L1,k+i} = a_i + b_i u$ gives a bound on $u$, so the exact solution is still a clip but with
+state-dependent bounds (about $N_p$ multiply-adds per constraint). The cost: the $N_u=1$
+unconstrained gain is softer than the LQR and needs retuning.
+
+%=====================================================================
+\section{Status and next steps (2026-11-30)}\label{sec:status}
+\begin{enumerate}
+  \item[\checkmark] Model, ZOH, controllability/observability, steady-state Kalman filter,
+        weights, internal-mode penalty, terminal cost ($K_{mpc}=K_{lqr}$).
+  \item[\checkmark] Offset-free layer: disturbance model, augmented filter, target
+        calculation; zero $v_o$ offset after load and $V_{in}$ steps.
+  \item[\checkmark] Measured $R_n$; $Q_n$ retuned on loop margins ($M_s = 1.36$).
+  \item[\checkmark] Simulink timing artifacts found and fixed; mid on-time sampling with
+        DSP-like timing; load and $V_{in}$ steps both run.
+  \item[\checkmark] Start-up from 0\,V simulated (\texttt{MPC\_startup.slx}); hardware
+        sequence chosen: manual open loop, MPC switch with interlock at $v_o>12$\,V.
+  \item[\checkmark] PI baseline retuned with the delay; fair MPC--PI comparison.
+  \item Constraints: compare LQR+clip, $N_u=1$ with state-dependent bounds, and a small QP
+        ($N_u\approx3$) on the same transient ($i_{L1}$ limit on a load step).
+  \item Hardware: observe-only Kalman filter on the board (open loop, capture $\hat{\vect z}$
+        and innovations), ADC trigger at mid on-time, INA240 zero, $v_{C_s}$ channel
+        connected for validation, $v_o$ spike handling.
+  \item Firmware state machine (OFF / open loop / MPC / FAULT) and \texttt{mpc\_params.h}
+        export script.
+  \item Script cleanups: Kalman comment still shows the 4-state equation; unused
+        \texttt{sig\_i}, \texttt{sig\_v}.
+\end{enumerate}
+
+\end{document}
