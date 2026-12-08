@@ -9,6 +9,11 @@ save it as .mat (for MATLAB) + .csv, then print the noise statistics.
 
   --step  sends "xs" instead of "x": the firmware steps the manual duty down by
           2 % at 5 ms and back after the capture (step response for kf_replay.m)
+  --trigger [mA]  sends "xt": the firmware records continuously and keeps the
+          20 ms around the first iL1/iL2 jump above [mA] (default 40): ~5 ms
+          before, ~15 ms after. Apply the perturbation (load / Vin step) any
+          time after "trigger armed"; the script waits (--wait s), then fetches it.
+              /usr/bin/python3 micro/tools/sepic_capture.py --trigger --vin 12 --load 50 --note "50->40"
   After "on" (MPC) the firmware records the first 20 ms by itself; a normal run
   of this script (no --step) then fetches that recording (header trigger=on).
 
@@ -79,6 +84,27 @@ def read_capture(port, timeout_s):
             header[key] = val
 
     raise TimeoutError("no complete CAP_BEGIN ... CAP_END block within %.0f s" % timeout_s)
+
+
+def wait_trigger(port, ma, wait_s):
+    """Arm the triggered capture ("xt <mA>") and wait for the board's TRIGGERED line."""
+    send(port, "xt %g" % ma)
+    deadline = time.monotonic() + wait_s
+    try:
+        while time.monotonic() < deadline:
+            line = port.readline().decode("ascii", errors="replace").strip().lstrip("> ").strip()
+            if line.startswith("trigger armed"):
+                print(line + "\n  ... waiting (Ctrl+C cancels)")
+            elif line.startswith(("capture already", "trigger disarmed")):
+                raise RuntimeError("board: " + line)
+            elif line.startswith("TRIGGERED"):
+                print(line)
+                return
+    except KeyboardInterrupt:
+        send(port, "xt")                               # disarm
+        raise SystemExit("cancelled (trigger disarmed)")
+    send(port, "xt")
+    raise TimeoutError("no jump within %.0f s (trigger disarmed)" % wait_s)
 
 
 def split_rows(header, rows):
@@ -153,7 +179,7 @@ def save_capture(header, rows, stamp, out=DEFAULT_OUT, vin=np.nan, load=np.nan, 
     base = out / "_".join(parts)
 
     meta = dict(fs=fs, duty=duty, mode=header["mode"], trigger=trig, step_k=step[0], step=step[1],
-                vin=vin, load=load,
+                trig_ch=header.get("tch", ""), dither=header.get("dith", ""), vin=vin, load=load,
                 note=note, timestamp=stamp.isoformat(timespec="seconds"),
                 isr=header["isr"], errors=int(header["errors"]),
                 warnings="; ".join(warnings), adc_vref=3.0)
@@ -186,6 +212,7 @@ def save_capture(header, rows, stamp, out=DEFAULT_OUT, vin=np.nan, load=np.nan, 
     return dict(base=base, raw=raw, value=value, t=t, names=names, cmpa=cmpa, kf=kf,
                 kch=header["kch"].split(",") if kf is not None else [], duty=duty,
                 mode=header["mode"], trigger=trig, warnings=warnings,
+                step_k=step[0], step=step[1], trig_ch=header.get("tch", ""),
                 tbprd=float(header.get("tbprd", 500)), kfstamp=header.get("kf", ""))
 
 
@@ -203,6 +230,9 @@ def main():
     ap.add_argument("--timeout", type=float, default=40.0)
     ap.add_argument("--plot", action="store_true", help="show time traces and histograms")
     ap.add_argument("--step", action="store_true", help='duty-step capture ("xs"): -2 %% at 5 ms')
+    ap.add_argument("--trigger", type=float, nargs="?", const=40.0, default=None, metavar="mA",
+                    help='triggered capture ("xt"): keeps the 20 ms around an iL1/iL2 jump > mA (default 40)')
+    ap.add_argument("--wait", type=float, default=600.0, help="--trigger: seconds to wait for the jump")
     args = ap.parse_args()
 
     args.port = args.port or default_port()
@@ -214,6 +244,8 @@ def main():
             send(port, "%.2f" % args.duty)
             time.sleep(args.settle)
             port.reset_input_buffer()
+        if args.trigger is not None:
+            wait_trigger(port, args.trigger, args.wait)
         stamp = dt.datetime.now()
         send(port, "xs" if args.step else "x")
         header, rows = read_capture(port, args.timeout)
@@ -228,6 +260,9 @@ def main():
     # ---- noise summary
     print("saved %s.mat / .csv   (duty %.4f, mode %s, %d samples)"
           % (base, duty, header["mode"], raw.shape[0]))
+    if cap["trigger"] == "xt":
+        print("trigger: %s jump %+.3f A at sample %d (t = %.2f ms in the capture)"
+              % (cap["trig_ch"], cap["step"], cap["step_k"], cap["step_k"] / float(header["fs"]) * 1e3))
     print("%-4s %10s %10s %10s %8s" % ("ch", "mean", "std", "std[cnt]", "p-p[cnt]"))
     for i, n in enumerate(names):
         unit = "A" if n.startswith("i") else "V"

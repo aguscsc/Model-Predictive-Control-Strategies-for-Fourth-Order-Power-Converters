@@ -14,7 +14,9 @@ What it does:
     mode, vo, currents, duty, Kalman estimates, ISR time, ADC errors
   - buttons for duty (set / +-1 % / ramp in steps / 0), MPC on, PI on, off,
     clear fault, zero currents, reset filter
-  - captures: normal ('x'), duty step ('xs'), fetch the 'on' / 'pi' recording;
+  - captures: normal ('x'), duty step ('xs'), fetch the 'on' / 'pi' recording,
+    triggered ('xt': arm, perturb whenever you like, the board keeps ~5 ms
+    before and ~15 ms after the iL1/iL2 jump; fetched automatically);
     saved to micro/data/noise and plotted in the "Last capture" tab
   - trends of the last 2 minutes, and a console that shows the board's text
     and accepts any command (the terminal is still there when you need it)
@@ -130,6 +132,7 @@ class App:
         self.events = queue.Queue()
         self.link = None
         self.capturing = False
+        self.trig_armed = False
         self.poll_toggle = False
         self.ramp_job = None
         self.last_user_cmd = 0.0
@@ -139,8 +142,8 @@ class App:
         self.t0 = time.monotonic()
 
         root.title("SEPIC MPC — sepic_duty")
-        root.geometry("1280x820")
-        root.minsize(1080, 700)
+        root.geometry("1280x900")
+        root.minsize(1080, 860)
         style = ttk.Style(root)
         if "clam" in style.theme_names():
             style.theme_use("clam")
@@ -222,6 +225,8 @@ class App:
         ttk.Button(co, text="Clear fault", command=lambda: self.cmd("clr")).grid(row=1, column=0, sticky="ew", padx=2, pady=3)
         ttk.Button(co, text="Zero currents (z)", command=self.zero).grid(row=1, column=1, sticky="ew", padx=2, pady=3)
         ttk.Button(co, text="Reset filter (r)", command=lambda: self.cmd("r")).grid(row=1, column=2, sticky="ew", padx=2, pady=3)
+        self.dith_btn = ttk.Button(co, text="Duty dither: ON (dith)", command=lambda: self.cmd("dith"))
+        self.dith_btn.grid(row=2, column=0, columnspan=3, sticky="ew", padx=2)
         for c in range(3):
             co.columnconfigure(c, weight=1)
 
@@ -237,9 +242,15 @@ class App:
         ttk.Entry(ca, textvariable=self.note_var).grid(row=1, column=1, columnspan=3, sticky="ew", pady=2)
         ttk.Button(ca, text="Capture (x)", command=lambda: self.capture("x")).grid(row=2, column=0, columnspan=2, sticky="ew", padx=2)
         ttk.Button(ca, text="Step capture (xs)", command=lambda: self.capture("xs")).grid(row=2, column=2, columnspan=2, sticky="ew", padx=2)
-        ttk.Button(ca, text="Fetch on/pi recording", command=lambda: self.capture("x")).grid(row=3, column=0, columnspan=4, sticky="ew", padx=2, pady=3)
+        ttk.Button(ca, text="Fetch on/pi recording", command=lambda: self.capture("x")).grid(row=3, column=0, columnspan=2, sticky="ew", padx=2, pady=3)
+        self.trig_btn = ttk.Button(ca, text="Arm trigger (xt)", command=self.arm_trigger)
+        self.trig_btn.grid(row=3, column=2, columnspan=2, sticky="ew", padx=2, pady=3)
+        self.trig_var, self.autofetch = tk.StringVar(value="40"), tk.BooleanVar(value=True)
+        ttk.Label(ca, text="Trigger [mA]").grid(row=4, column=0, sticky="w")
+        ttk.Entry(ca, textvariable=self.trig_var, width=6).grid(row=4, column=1, sticky="w")
+        ttk.Checkbutton(ca, text="auto-fetch", variable=self.autofetch).grid(row=4, column=2, columnspan=2, sticky="w")
         self.cap_lbl = ttk.Label(ca, text="", foreground="#6b7280", wraplength=330)
-        self.cap_lbl.grid(row=4, column=0, columnspan=4, sticky="w")
+        self.cap_lbl.grid(row=5, column=0, columnspan=4, sticky="w")
         ca.columnconfigure(3, weight=1)
 
         # --- right side: trends, last capture, console
@@ -394,6 +405,23 @@ class App:
             self.capturing = True
             self.cap_lbl.configure(text="waiting for the board…")
 
+    def arm_trigger(self):
+        if self.trig_armed:
+            self.cmd("xt")                              # second 'xt' disarms
+            return
+        if self.capturing:
+            self._say("a capture is being received: wait for it", "#b91c1c")
+            return
+        ma = self._num(self.trig_var, 40.0)
+        if not (5.0 <= ma <= 500.0):
+            self._say("trigger level: 5 .. 500 mA", "#b91c1c")
+            return
+        self.cmd("xt %g" % ma)
+
+    def _set_trig(self, armed):
+        self.trig_armed = armed
+        self.trig_btn.configure(text="Cancel trigger" if armed else "Arm trigger (xt)")
+
     def _console_send(self):
         t = self.cmd_var.get().strip()
         if t:
@@ -473,6 +501,28 @@ class App:
         elif line.startswith("refused") or line.startswith("cannot") or line.startswith("xs:") \
                 or line.startswith("only in") or line.startswith("??"):
             self._say(line, "#b45309")
+        elif line.startswith("duty dither"):
+            on = line.startswith("duty dither ON")
+            self.dith_btn.configure(text="Duty dither: %s (dith)" % ("ON" if on else "OFF"))
+            self._say(line, "#15803d" if on else "#b45309")
+        elif line.startswith("trigger armed"):
+            self._set_trig(True)
+            self.cap_lbl.configure(text="trigger armed — apply the perturbation")
+            self._say(line, "#b45309")
+        elif line.startswith("trigger disarmed"):
+            self._set_trig(False)
+            self.cap_lbl.configure(text="trigger cancelled")
+            self._say(line, "#6b7280")
+        elif line.startswith("waiting for the trigger"):
+            self._say(line, "#b45309")
+        elif line.startswith("TRIGGERED"):
+            self._set_trig(False)
+            self._say(line, "#15803d")
+            self._log(line, "info")
+            if self.autofetch.get():
+                self.capture("x")
+            else:
+                self.cap_lbl.configure(text="triggered — press Capture (x) to fetch it")
         elif line.startswith(("MPC ON", "PI ON", "controller OFF")):
             self._say(line, "#15803d")
             self.st["mode"] = "MPC" if line.startswith("MPC ON") else "PI" if line.startswith("PI ON") else "manual"
@@ -588,7 +638,10 @@ class App:
             axs[2].set_ylabel("vCs [V]")
         for a in axs:
             a.grid(True, alpha=0.4)
-        axs[-1].set_xlabel("t [ms]")
+            if cap.get("trigger") == "xt":
+                a.axvline(cap["step_k"] / 100.0, color="#b45309", lw=0.9, ls="--")   # 100 samples per ms
+        axs[-1].set_xlabel("t [ms]" + ("   (dashed: trigger, %s %+.3f A)" % (cap["trig_ch"], cap["step"])
+                                        if cap.get("trigger") == "xt" else ""))
         f.suptitle("%s   (mode %s, trigger %s)" % (cap["base"].name, cap["mode"], cap["trigger"]), fontsize=9)
         self.cv_c.draw_idle()
 

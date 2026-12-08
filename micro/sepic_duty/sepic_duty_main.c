@@ -41,6 +41,19 @@
 //              DOWN by 2 % at sample 500 (5 ms) and returns after the capture.
 //              kf_replay.m compares the response with the model. PC side:
 //              sepic_capture.py --step
+//   xt [mA]    TRIGGERED capture (any mode): the board records continuously
+//              into a ring buffer and freezes when iL1 or iL2 jumps by more
+//              than [mA] (default 40; a 0.16 ms mean vs a 5 ms mean, so single
+//              spikes do not trigger). The 20 ms kept are ~5 ms BEFORE and
+//              ~15 ms AFTER the jump; the board then says "TRIGGERED" and
+//              holds it until 'x'. Arm, then perturb whenever you like
+//              (load step, Vin step...). 'xt' again cancels. Header
+//              trigger=xt, step=<sample of the trigger>,<jump in A>, tch=<channel>
+//   dith       toggle the duty dither of the MPC / PI (on at reset): the
+//              rounding of the controller duty to the 500 CMPA steps carries its
+//              error to the next period, so the average duty is exact. Off, the
+//              PI hunts between two counts and limit-cycles at ~0.9 kHz.
+//              Header line dith=0/1 (state when the capture was sent)
 //   k          status: mode, duty, ADC error counters, then the Kalman view
 //              (vCs estimate, disturbances, innovation mean/rms vs the value
 //              the design expects, ISR end time)
@@ -250,6 +263,7 @@ volatile uint32_t adcOverflows = 0U;   // should stay 0 (a trigger came before t
 //#############################################################################
 #define KF_SECT     "Filter2_RegsFile"
 #define KF_CSECT    ".text:kfconst"     // constant text/tables: LS RAM, loaded directly (no .cinit copy)
+#define KF_CSECT2   ".text:kfconst2"    // more of the same: one input section must fit in one 2K RAM block
 #define KF_AVG_K    0.004f              // display averaging, every 4th ISR: tau ~ 10 ms
 #define AVG_EVERY_MASK 3U               // display averages run when (isrCount & 3) == 0
 
@@ -279,8 +293,8 @@ static const char sKUs[] = " us (max ";
 static const char sKBud[] = ", must stay below 8.0)   resets=";
 #pragma DATA_SECTION(sKRst, KF_CSECT)
 static const char sKRst[] = "Kalman reset to the operating point\r\n";
-#pragma DATA_SECTION(sKHelp, KF_CSECT)
-static const char sKHelp[] = "?? number 0..75 (percent), '?', 'm' measure, 'c' stream, 'z' zero, 'x' export, 'xs' step capture, 'k' status, 'r' reset kf, 'on' MPC / 'pi' PI / 'off', 'clr'\r\n";
+#pragma DATA_SECTION(sKHelp, KF_CSECT2)
+static const char sKHelp[] = "?? number 0..75 (percent), '?', 'm' measure, 'c' stream, 'z' zero, 'x' export, 'xs' step capture, 'xt [mA]' triggered capture, 'dith' duty dither, 'k' status, 'r' reset kf, 'on' MPC / 'pi' PI / 'off', 'clr'\r\n";
 #pragma DATA_SECTION(sKBan, KF_CSECT)
 static const char sKBan[] = "Kalman (observe only): 'k' view | 'r' reset    params ";
 #pragma DATA_SECTION(sKStamp, KF_CSECT)
@@ -375,7 +389,7 @@ static const char sFltDuty[] = "refused: FAULT active, type 'clr' first\r\n";
 static const char sMpcLeft[] = "controller OFF (manual duty)\r\n";
 #pragma DATA_SECTION(sZMan, KF_CSECT)
 static const char sZMan[] = "only in manual mode at duty 0\r\n";
-#pragma DATA_SECTION(sBanMpc, KF_CSECT)
+#pragma DATA_SECTION(sBanMpc, KF_CSECT2)
 static const char sBanMpc[] = "MPC: 'on' | PI: 'pi' (both need vo > 12 V) | 'off' | 'clr' clears a fault.  Trips: iL1 > 1.30 A, vo > 26 V\r\n";
 #pragma DATA_SECTION(sCmdXs, KF_CSECT)
 static const char sCmdXs[] = "xs";
@@ -397,6 +411,32 @@ static const char sTrigOn[] = "on";
 static const char sCapStep[] = "\r\nstep=";
 #pragma DATA_SECTION(sCapMode, KF_CSECT)
 static const char sCapMode[] = "\r\nmode=";
+#pragma DATA_SECTION(sTrigXt, KF_CSECT2)
+static const char sTrigXt[] = "xt";
+#pragma DATA_SECTION(sCapTch, KF_CSECT2)
+static const char sCapTch[] = "\r\ntch=";
+#pragma DATA_SECTION(sXtArm1, KF_CSECT2)
+static const char sXtArm1[] = "trigger armed: iL1 or iL2 jump > ";
+#pragma DATA_SECTION(sXtArm2, KF_CSECT2)
+static const char sXtArm2[] = " mA (keeps 5 ms before, 15 ms after). Perturb now; 'xt' cancels\r\n";
+#pragma DATA_SECTION(sXtLost, KF_CSECT2)
+static const char sXtLost[] = "(the held on/pi recording was discarded)\r\n";
+#pragma DATA_SECTION(sXtOff, KF_CSECT2)
+static const char sXtOff[] = "trigger disarmed\r\n";
+#pragma DATA_SECTION(sXtWait, KF_CSECT2)
+static const char sXtWait[] = "waiting for the trigger ('xt' cancels)\r\n";
+#pragma DATA_SECTION(sXtHit1, KF_CSECT2)
+static const char sXtHit1[] = "\r\nTRIGGERED: ";
+#pragma DATA_SECTION(sCmdDith, KF_CSECT2)
+static const char sCmdDith[] = "dith";
+#pragma DATA_SECTION(sDithOn, KF_CSECT2)
+static const char sDithOn[] = "duty dither ON (MPC/PI: rounding error carried to the next period)\r\n";
+#pragma DATA_SECTION(sDithOff, KF_CSECT2)
+static const char sDithOff[] = "duty dither OFF (plain rounding to 500 steps: the PI limit-cycles at ~0.9 kHz)\r\n";
+#pragma DATA_SECTION(sCapDith, KF_CSECT2)
+static const char sCapDith[] = "\r\ndith=";
+#pragma DATA_SECTION(sXtHit2, KF_CSECT2)
+static const char sXtHit2[] = " A jump. 'x' sends it\r\n> ";
 
 #pragma DATA_SECTION(kfOn, KF_SECT)
 volatile bool     kfOn       = true;    // filter runs every ISR (observe only)
@@ -463,6 +503,13 @@ volatile float    dutyApplied = 0.0f;   // = cmpaApplied / TBPRD
 // must end before the next one: above ~8 us it starts missing periods (it ran
 // every 4th period, 35 us, when the project was built with -O off).
 #define ISR_BUDGET_CYC  1600U           // 8.0 us
+// Duty dither for the controllers (see dutyToCmpaDith): 'dith' toggles it
+#define CMPA_MAX      ((uint16_t)(DUTY_MAX * (float)TBPRD_VAL))   // 375
+#pragma DATA_SECTION(dithOn, KF_SECT)
+volatile bool     dithOn     = true;
+#pragma DATA_SECTION(dithErr, KF_SECT)
+static float      dithErr    = 0.0f;    // rounding error carried to the next period [counts]
+
 #pragma DATA_SECTION(isrCycles, KF_SECT)
 volatile uint32_t isrCycles   = 0U;     // last ISR duration [cycles]
 #pragma DATA_SECTION(isrCyclesMax, KF_SECT)
@@ -499,8 +546,9 @@ static uint16_t capA[2][CAP_N];          // iL1, iL2
 #pragma DATA_SECTION(capB, "ramgs1")
 static uint16_t capB[2][CAP_N];          // vCs, vo
 
-// CAP_HELD: a recording made by 'on', waiting for 'x' to be sent
-typedef enum { CAP_IDLE, CAP_ARMED, CAP_FULL, CAP_HELD } CapState;
+// CAP_HELD: a recording made by 'on' / 'pi' / 'xt', waiting for 'x' to be sent
+// CAP_RING: 'xt' armed, the ISR writes round the buffer until the trigger
+typedef enum { CAP_IDLE, CAP_ARMED, CAP_FULL, CAP_HELD, CAP_RING } CapState;
 
 #pragma DATA_SECTION(capState, "ramgs0")
 static volatile CapState capState  = CAP_IDLE;
@@ -537,7 +585,7 @@ static float    capK1[CAP_N];            // w_vL1   [V]
 static float    capK2[CAP_N];            // w_iload [A]
 #define CAP_STEP_K   500U                 // duty step at this sample ('xs')
 #define CAP_STEP     (-0.02f)             // step size: DOWN 2 % (current falls: safe)
-typedef enum { TRIG_X = 0, TRIG_XS = 1, TRIG_ON = 2, TRIG_PI = 3 } CapTrig;
+typedef enum { TRIG_X = 0, TRIG_XS = 1, TRIG_ON = 2, TRIG_PI = 3, TRIG_XT = 4 } CapTrig;
 #pragma DATA_SECTION(capTrig, KF_SECT)
 static volatile CapTrig capTrig = TRIG_X;           // what started the capture
 #pragma DATA_SECTION(capStepDone, KF_SECT)
@@ -548,6 +596,49 @@ static volatile CtrlMode capMode = MODE_MANUAL;   // mode when the capture start
 static float    capKX0[KF_NX];           // full x_hat at the first sample
 #pragma DATA_SECTION(capKChList, KF_CSECT)
 static const char capKChList[]           = "vCs_hat,w_vL1,w_iload";
+
+// Triggered capture ('xt'). The ISR writes every period at capIdx, wrapping
+// round the CAP_N buffers (sample number capAbs since arming). The kept window
+// must start at a sample whose FULL estimate x_hat is known (kx0, needed by
+// kf_replay.m), so x_hat is snapshotted every CAP_SNAP samples into capSnap
+// and the window start is rounded down to a snapshot: it then begins
+// CAP_PRE..CAP_PRE+CAP_SNAP-1 samples before the trigger.
+// Trigger: |fast mean - slow mean| of iL1 or iL2 above capTrigLvl, checked once
+// the ring has been filled once (20 ms after arming, so the means have settled).
+#define CAP_PRE      500U                 // >= 5 ms kept before the trigger
+#define CAP_SNAP     100U                 // snapshot spacing (CAP_N must be a multiple)
+#define CAP_NSNAP    (CAP_N / CAP_SNAP)
+#define CAP_FAST_K   0.0625f              // tau 16 samples = 0.16 ms
+#define CAP_SLOW_K   0.002f               // tau 500 samples = 5 ms
+#define CAP_LVL_DEF  0.040f               // A
+#pragma DATA_SECTION(capSnap, KF_SECT)
+static float    capSnap[CAP_NSNAP][KF_NX];
+#pragma DATA_SECTION(capSub, KF_SECT)
+static uint16_t capSub     = 0U;          // capIdx % CAP_SNAP
+#pragma DATA_SECTION(capSnapI, KF_SECT)
+static uint16_t capSnapI   = 0U;          // capIdx / CAP_SNAP
+#pragma DATA_SECTION(capAbs, KF_SECT)
+static uint32_t capAbs     = 0U;          // samples written since arming
+#pragma DATA_SECTION(capTrigAbs, KF_SECT)
+static uint32_t capTrigAbs = 0U;          // capAbs at the trigger (0 = not yet)
+#pragma DATA_SECTION(capStartAbs, KF_SECT)
+static uint32_t capStartAbs = 0U;         // first sample kept
+#pragma DATA_SECTION(capStart, KF_SECT)
+static uint16_t capStart   = 0U;          // buffer index of the first sample sent
+#pragma DATA_SECTION(capTrigK, KF_SECT)
+static uint16_t capTrigK   = 0U;          // trigger sample inside the window
+#pragma DATA_SECTION(capTrigCh, KF_SECT)
+static uint16_t capTrigCh  = 0U;          // 0 = iL1, 1 = iL2
+#pragma DATA_SECTION(capTrigJump, KF_SECT)
+static float    capTrigJump = 0.0f;       // fast - slow at the trigger [A]
+#pragma DATA_SECTION(capTrigLvl, KF_SECT)
+static float    capTrigLvl = CAP_LVL_DEF;
+#pragma DATA_SECTION(capFast, KF_SECT)
+static float    capFast[2];
+#pragma DATA_SECTION(capSlow, KF_SECT)
+static float    capSlow[2];
+#pragma DATA_SECTION(capTrigNew, KF_SECT)
+static volatile uint16_t capTrigNew = 0U; // main loop prints "TRIGGERED"
 
 //
 // ADC modules actually used (filled in by initADCs)
@@ -660,6 +751,43 @@ static uint16_t dutyToCmpa(float d)
     if (d < 0.0f)     d = 0.0f;
     if (d > DUTY_MAX) d = DUTY_MAX;
     return (uint16_t)(d * (float)TBPRD_VAL + 0.5f);
+}
+
+// Controller duty with the rounding error carried to the next period
+// (first-order error feedback, 'dith' toggles it; on by default).
+// Why: CMPA has 500 steps, 0.2 % of duty = ~0.18 V of vo. The duty for
+// exactly 20 V lies between two steps (~319.3), so a controller with an
+// integrator hunts between 319 and 320 for ever. For the vo-only PI that
+// one-count square wave settles at the 0.93 kHz LC resonance, which the PI
+// cannot damp: a ~1 V p-p limit cycle (board 2026-12-07; the linear model
+// with the same quantiser gives the same 189 mV std). Carrying the error
+// makes the AVERAGE duty exact; what is left is a fast count toggle that
+// the LC filter removes. Simulated: PI 189 -> 9 mV std, MPC unchanged.
+#pragma CODE_SECTION(dutyToCmpaDith, ".text:kf")
+static uint16_t dutyToCmpaDith(float d)
+{
+    float    v;
+    uint16_t q;
+
+    if (d <= 0.0f)
+    {
+        dithErr = 0.0f;
+        return 0U;
+    }
+    if (d > DUTY_MAX) d = DUTY_MAX;
+    v = d * (float)TBPRD_VAL + dithErr;
+    if (v < 0.0f) v = 0.0f;
+    q = (uint16_t)(v + 0.5f);
+    if (q > CMPA_MAX)
+    {
+        q = CMPA_MAX;
+        dithErr = 0.0f;                    // at the limit: do not wind up the carry
+    }
+    else
+    {
+        dithErr = v - (float)q;            // -0.5 .. 0.5 counts
+    }
+    return q;
 }
 
 // Kalman: back to the operating point (x_hat = 0, w_hat = 0), clear statistics
@@ -793,6 +921,7 @@ __interrupt void adcA1ISR(void)
             capErr0 = adcTimeouts + adcOverflows;
             capDuty = dutyApplied;
             capMode = ctrlMode;
+            capStart = 0U;                  // straight recording: sent from index 0
             for (i = 0U; i < KF_NX; i++) capKX0[i] = kfX[i];
         }
         for (i = 0U; i < CAP_CH; i++)
@@ -818,6 +947,66 @@ __interrupt void adcA1ISR(void)
             capStepDone = 0U;
             // 'on' recordings wait for 'x'; the others are sent at once
             capState = (capTrig == TRIG_ON || capTrig == TRIG_PI) ? CAP_HELD : CAP_FULL;
+        }
+    }
+    else if (capState == CAP_RING)          // 'xt': record round the ring until the trigger
+    {
+        uint16_t j = capIdx;
+
+        if (capSub == 0U)                   // full estimate at every CAP_SNAP-th sample
+        {
+            for (i = 0U; i < KF_NX; i++) capSnap[capSnapI][i] = kfX[i];
+        }
+        for (i = 0U; i < CAP_CH; i++)
+        {
+            capBuf[i][j] = capSense[i]->raw;
+        }
+        capCmpa[j] = cmpaApplied;
+        capK0[j]   = KF_X[2] + kfX[2];
+        capK1[j]   = kfX[4];
+        capK2[j]   = kfX[6];
+
+        if (capTrigAbs == 0U)               // waiting: watch iL1 and iL2
+        {
+            float d0, d1;
+            capFast[0] += CAP_FAST_K * (iL1.value - capFast[0]);
+            capFast[1] += CAP_FAST_K * (iL2.value - capFast[1]);
+            capSlow[0] += CAP_SLOW_K * (iL1.value - capSlow[0]);
+            capSlow[1] += CAP_SLOW_K * (iL2.value - capSlow[1]);
+            d0 = capFast[0] - capSlow[0];
+            d1 = capFast[1] - capSlow[1];
+            if (capAbs >= CAP_N && (fabsf(d0) > capTrigLvl || fabsf(d1) > capTrigLvl))
+            {
+                bool two    = fabsf(d1) > fabsf(d0);
+                capTrigCh   = two ? 1U : 0U;
+                capTrigJump = two ? d1 : d0;
+                capTrigAbs  = capAbs;
+                capStartAbs = ((capAbs - CAP_PRE) / CAP_SNAP) * CAP_SNAP;
+                capMode     = ctrlMode;
+            }
+        }
+        else if (capAbs - capStartAbs == CAP_N - 1U)   // last sample of the window: freeze
+        {
+            capStart = (uint16_t)(capStartAbs % CAP_N);
+            capTrigK = (uint16_t)(capTrigAbs - capStartAbs);
+            for (i = 0U; i < KF_NX; i++) capKX0[i] = capSnap[capStart / CAP_SNAP][i];
+            capIsr1    = isrCount;
+            capIsr0    = isrCount - (CAP_N - 1U);
+            capDuty    = (float)capCmpa[capStart] * (1.0f / (float)TBPRD_VAL);
+            capState   = CAP_HELD;
+            capTrigNew = 1U;
+        }
+        capAbs++;
+        if (++capSub >= CAP_SNAP)
+        {
+            capSub = 0U;
+            capSnapI++;
+        }
+        if (++capIdx >= CAP_N)
+        {
+            capIdx   = 0U;
+            capSub   = 0U;
+            capSnapI = 0U;
         }
     }
     //--------------------------------------------------------------------
@@ -885,7 +1074,8 @@ __interrupt void adcA1ISR(void)
         else if (ctrlMode == MODE_PI)    dNext = piStep();
         else if (ctrlMode == MODE_FAULT) dNext = 0.0f;
         else                             dNext = duty;
-        cmpaApplied = dutyToCmpa(dNext);
+        // MPC / PI: rounding error carried over (see dutyToCmpaDith); manual: plain rounding
+        cmpaApplied = (dithOn && CTRL_ON(ctrlMode)) ? dutyToCmpaDith(dNext) : dutyToCmpa(dNext);
     }
     EPWM_setCounterCompareValue(EPWM1_BASE, EPWM_COUNTER_COMPARE_A, cmpaApplied);
     if ((isrCount & AVG_EVERY_MASK) == 0U)
@@ -1110,7 +1300,7 @@ static void printKalman(void)
 #pragma CODE_SECTION(sendCapture, ".text:serial2")
 static void sendCapture(void)
 {
-    uint16_t k, c;
+    uint16_t k, c, n;
 
     // leading \r\n: the "> " prompt is still on the current line
     sciPuts("\r\nCAP_BEGIN\r\n");
@@ -1134,14 +1324,27 @@ static void sendCapture(void)
     sciPuts(sCapMode);
     sciPuts(capMode == MODE_MPC ? sMode1 : (capMode == MODE_FAULT ? sMode2 : (capMode == MODE_PI ? sMode3 : sMode0)));
     sciPuts(sCapTrig);
-    sciPuts(capTrig == TRIG_ON ? sTrigOn : (capTrig == TRIG_XS ? sTrigXs : (capTrig == TRIG_PI ? sTrigPi : sTrigX)));
-    sciPuts(sCapStep);                          // sample index, step size (0 = none)
-    sciPutU(capTrig == TRIG_XS ? CAP_STEP_K : 0U);
-    sciPutc(',');
-    sciPutF(capTrig == TRIG_XS ? CAP_STEP : 0.0f, 4U);
+    sciPuts(capTrig == TRIG_ON ? sTrigOn : (capTrig == TRIG_XS ? sTrigXs :
+            (capTrig == TRIG_PI ? sTrigPi : (capTrig == TRIG_XT ? sTrigXt : sTrigX))));
+    sciPuts(sCapStep);       // xs: sample index, duty step | xt: trigger sample, jump [A] | else 0,0
+    if (capTrig == TRIG_XT)
+    {
+        sciPutU(capTrigK);
+        sciPutc(',');
+        sciPutF(capTrigJump, 4U);
+        sciPuts(sCapTch);
+        sciPuts(capSense[capTrigCh]->name);
+    }
+    else
+    {
+        sciPutU(capTrig == TRIG_XS ? CAP_STEP_K : 0U);
+        sciPutc(',');
+        sciPutF(capTrig == TRIG_XS ? CAP_STEP : 0.0f, 4U);
+    }
     sciPuts("\r\nisr=");    sciPutU(capIsr0); sciPutc(','); sciPutU(capIsr1);
     sciPuts("\r\nerrors="); sciPutU(adcTimeouts + adcOverflows - capErr0);
     sciPuts(sKTb);  sciPutU(TBPRD_VAL);
+    sciPuts(sCapDith);  sciPutU(dithOn ? 1U : 0U);   // state at sending time
     sciPuts(sKKf);     sciPuts(kfOn ? sKStamp : sKOffW);
     sciPuts(sKKch);    sciPuts(capKChList);
     sciPuts(sKKx0);
@@ -1159,7 +1362,8 @@ static void sendCapture(void)
     sciPuts(sKKD0);    sciPutF(KF_D0, 6U);
     sciPuts("\r\nDATA\r\n");
 
-    for (k = 0U; k < CAP_N; k++)
+    // oldest sample first: index capStart (0, except for 'xt' ring recordings)
+    for (n = 0U, k = capStart; n < CAP_N; n++)
     {
         for (c = 0U; c < CAP_CH; c++)
         {
@@ -1171,6 +1375,7 @@ static void sendCapture(void)
         sciPutc(',');  sciPutF(capK1[k], 4U);
         sciPutc(',');  sciPutF(capK2[k], 5U);
         sciPuts("\r\n");
+        if (++k >= CAP_N) k = 0U;
     }
     sciPuts("CAP_END\r\n> ");
 }
@@ -1251,6 +1456,52 @@ static bool handleMpcCmd(const char *line)
         else
         {
             sciPuts(sOffNo);
+        }
+        return true;
+    }
+    if (lineIs(line, sCmdDith))
+    {
+        dithOn  = !dithOn;
+        dithErr = 0.0f;
+        sciPuts(dithOn ? sDithOn : sDithOff);
+        return true;
+    }
+    // 'xt' or 'xt <mA>': arm the triggered capture ('xt' while armed: cancel)
+    if ((line[0] == 'x' || line[0] == 'X') && (line[1] == 't' || line[1] == 'T') &&
+        (line[2] == '\0' || line[2] == ' '))
+    {
+        if (capState == CAP_RING)
+        {
+            capState = CAP_IDLE;
+            sciPuts(sXtOff);
+        }
+        else if (capState == CAP_ARMED || capState == CAP_FULL)
+        {
+            sciPuts(sCapBusy);
+        }
+        else
+        {
+            char  *end;
+            float  ma = strtof(line + 2, &end);
+            if (end == line + 2) ma = CAP_LVL_DEF * 1000.0f;
+            if (ma < 5.0f)   ma = 5.0f;
+            if (ma > 500.0f) ma = 500.0f;
+            if (capState == CAP_HELD) sciPuts(sXtLost);
+            capState    = CAP_IDLE;            // keep the ISR off while setting up
+            capTrigLvl  = ma * 0.001f;
+            capTrig     = TRIG_XT;
+            capIdx      = 0U;
+            capSub      = 0U;
+            capSnapI    = 0U;
+            capAbs      = 0U;
+            capTrigAbs  = 0U;
+            capFast[0]  = iL1.avg;  capSlow[0] = iL1.avg;
+            capFast[1]  = iL2.avg;  capSlow[1] = iL2.avg;
+            capErr0     = adcTimeouts + adcOverflows;
+            capState    = CAP_RING;            // last: the ISR starts recording
+            sciPuts(sXtArm1);
+            sciPutU((uint32_t)(ma + 0.5f));
+            sciPuts(sXtArm2);
         }
         return true;
     }
@@ -1373,7 +1624,7 @@ static void handleLine(char *line)
             capState = CAP_ARMED;          // the ISR fills it, main loop sends it
             return;                        // no prompt: sendCapture() ends with one
         }
-        sciPuts(sCapBusy);
+        sciPuts(capState == CAP_RING ? sXtWait : sCapBusy);
     }
     else
     {
@@ -1527,6 +1778,17 @@ void main(void)
         {
             lowVoNew = 0U;
             sciPuts(sLowVo);
+        }
+
+        if (capTrigNew)
+        {
+            capTrigNew = 0U;
+            sciPuts(sXtHit1);
+            sciPuts(capSense[capTrigCh]->name);
+            sciPutc(' ');
+            if (capTrigJump >= 0.0f) sciPutc('+');
+            sciPutF(capTrigJump, 3U);
+            sciPuts(sXtHit2);
         }
 
         if (capState == CAP_FULL)

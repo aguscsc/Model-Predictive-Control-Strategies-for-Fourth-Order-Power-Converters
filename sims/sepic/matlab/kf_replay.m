@@ -24,6 +24,9 @@
 %      the model).
 %   5. (recording made by 'on' or 'pi') the first periods after switch-on: what
 %      the MPC / PI commanded and how iL1 / vo answered.
+%   6. (triggered capture, 'xt') the perturbation: levels before / after, the
+%      vo peak deviation and recovery time, and how the disturbance estimates
+%      moved; plotted against the time from the trigger.
 if ~exist('file', 'var') || isempty(file)
     here   = fileparts(mfilename('fullpath'));
     folder = fullfile(here, '..', '..', '..', 'micro', 'data', 'noise');
@@ -159,6 +162,60 @@ if any(strcmp(trig, {'on', 'pi'}))
     if ~isempty(sat), fprintf('   iL1 ADC saturated from sample %d (%.2f ms)\n', sat, (sat-1)*Ts*1e3); end
 end
 
+%% 6. triggered capture ('xt'): the perturbation, ~5 ms before / ~15 ms after
+if strcmp(trig, 'xt')
+    kt  = double(c.step_k) + 1;                              % MATLAB index of the trigger sample
+    tch = '';
+    if isfield(c, 'trig_ch'), tch = strtrim(char(c.trig_ch)); end
+    fprintf('\n6. triggered capture: %s jump %+.3f A detected at sample %d (t = %.2f ms)\n', ...
+            tch, double(c.step), kt - 1, (kt - 1)*Ts*1e3);
+    fprintf('   (the detector compares a 0.16 ms mean with a 5 ms mean: it fires a few\n');
+    fprintf('    samples after a sharp edge, later for a slow one, e.g. a supply ramping)\n');
+    bef = 1:max(1, kt - 150);                               % up to 1.5 ms before the trigger
+    aft = max(kt + 1, n - 499):n;                            % the last 5 ms
+    sg6  = {c.value(:, idx('vo')), c.value(:, idx('iL1')), c.value(:, idx('iL2')), ...
+            double(c.duty_applied(:)), XH(:, 5), XH(:, 7)};
+    name = {'vo [V]', 'iL1 [A]', 'iL2 [A]', 'duty', 'w_vL1 [V]', 'w_iload [A]'};
+    fprintf('   %-12s %10s %10s %10s\n', '', 'before', 'after', 'change');
+    for i = 1:numel(sg6)
+        b = mean(sg6{i}(bef));  a = mean(sg6{i}(aft));
+        fprintf('   %-12s %10.4f %10.4f %+10.4f\n', name{i}, b, a, a - b);
+    end
+    vo_m  = movmean(c.value(:, idx('vo')), 50);              % 0.5 ms mean: hides the single-sample spikes
+    vb    = mean(c.value(bef, idx('vo')));
+    va    = mean(c.value(aft, idx('vo')));
+    win   = max(1, kt - 100):n;
+    [dv, j] = max(abs(vo_m(win) - vb));
+    band  = max(0.05, 0.01*vb);                              % recovered: back within 1 % (>= 50 mV)
+    out   = find(abs(vo_m(win) - va) > band, 1, 'last');
+    fprintf('   vo (0.5 ms mean): peak deviation %+.3f V at %.2f ms after the trigger\n', ...
+            vo_m(win(j)) - vb, (win(j) - kt)*Ts*1e3);
+    if isempty(out)
+        fprintf('   vo stays within %.0f mV of its final value\n', 1e3*band);
+    elseif win(out) >= n - 50
+        fprintf('   vo NOT back within %.0f mV by the end of the capture (%.1f ms after the trigger)\n', ...
+                1e3*band, (n - kt)*Ts*1e3);
+    else
+        fprintf('   vo back within %.0f mV of its final value %.2f ms after the trigger\n', ...
+                1e3*band, (win(out) - kt)*Ts*1e3);
+    end
+    if abs(va - vb) > band
+        fprintf('   vo final level differs from before by %+.3f V (offset after the perturbation)\n', va - vb);
+    end
+
+    figure('Name', 'triggered capture', 'Position', [100 60 900 820]);
+    tt = ((1:n)' - kt) * Ts * 1e3;
+    subplot(4, 1, 1); plot(tt, c.value(:, idx('vo')), tt, vo_m, 'LineWidth', 1); grid on;
+    ylabel('v_o [V]'); legend('samples', '0.5 ms mean'); xline(0, '--', 'HandleVisibility', 'off'); xlim(tt([1 end]));
+    title(sprintf('%s   trigger: %s %+.3f A', strrep(file_name_only(file), '_', '\_'), tch, double(c.step)));
+    subplot(4, 1, 2); plot(tt, c.value(:, idx('iL1')), tt, c.value(:, idx('iL2'))); grid on;
+    ylabel('[A]'); legend('i_{L1}', 'i_{L2}'); xline(0, '--', 'HandleVisibility', 'off'); xlim(tt([1 end]));
+    subplot(4, 1, 3); plot(tt, c.duty_applied); grid on; ylabel('duty'); xline(0, '--', 'HandleVisibility', 'off'); xlim(tt([1 end]));
+    subplot(4, 1, 4); yyaxis left; plot(tt, XH(:, 5)); ylabel('w_{vL1} [V]');
+    yyaxis right; plot(tt, XH(:, 7)); ylabel('w_{iload} [A]'); grid on; xline(0, '--', 'HandleVisibility', 'off'); xlim(tt([1 end]));
+    xlabel('t from the trigger [ms]');
+end
+
 %% plots
 figure('Name', 'kf_replay', 'Position', [60 60 1150 820]);
 for i = 1:3
@@ -174,3 +231,7 @@ legend('estimate', 'measured'); title('estimates');
 subplot(4, 2, 4); plot(t, XH(:, 5)); grid on; ylabel('w_{vL1} [V]');
 subplot(4, 2, 6); plot(t, XH(:, 6)); grid on; ylabel('w_{iCs} [A]');
 subplot(4, 2, 8); plot(t, XH(:, 7)); grid on; ylabel('w_{iload} [A]'); xlabel('t [ms]');
+
+function s = file_name_only(f)
+    [~, s] = fileparts(f);
+end
