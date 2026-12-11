@@ -1,0 +1,85 @@
+\section{Descripción del problema}
+\label{sec:problema}
+\subsection{Conversión DC-DC con rango de entrada variable}
+
+Una parte importante de los sistemas electrónicos de potencia hoy en día requiere trabajar considerando fuentes de voltaje variable
+, quedando en ocasiones por sobre y en ocasiones por debajo del valor
+deseado. Este es el caso de los paneles fotovoltaicos, cuya tensión depende de la
+irradiancia y la temperatura, así también las celdas de combustible y los
+bancos de baterías, cuya tensión cae con la carga y el estado de carga, controladores de LED, entre otros.
+
+En estas aplicaciones se requiere un convertidor \emph{elevador-reductor} (\emph{buck-boost}) que, idealmente, no invierta la
+polaridad en el voltaje de salida y que imponga un bajo rizado de corriente sobre la fuente, ya que varias de ellas (baterías, celdas de combustible) son sensibles a este rizado.
+
+\subsection{Convertidores DC-DC de cuarto orden}
+
+Para las aplicaciones mencionada anteriormente, existe el convertidor buck-boost, el cual tiene la capacidad de elevar y reducir voltaje, sin embargo este presenta un voltaje de polaridad invertida a la salida y una corriente de entrada punsante. Lo cual, dependiendo de la aplicación, puede ser perjudicial.
+
+Es aquí donde se proponen los convertidores de cuarto orden SEPIC (\emph{Single-Ended Primary-Inductor Converter}), Ćuk y
+Zeta. Los cuales resuelven estas limitaciones incorporando un segundo inductor y un
+condensador de acoplamiento serie, manteniendo un único interruptor controlado
+. La Tabla~\ref{tab:topologias4} resume sus propiedades.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Propiedades de los convertidores DC-DC de cuarto orden de un interruptor.}
+  \label{tab:topologias4}
+  \begin{tabular}{lccc}
+    \toprule
+    Propiedad & SEPIC & Ćuk & Zeta \\
+    \midrule
+    Relación de conversión $M(D)$        & $D/(1-D)$ & $-D/(1-D)$ & $D/(1-D)$ \\
+    Polaridad de salida                  & No invertida & Invertida & No invertida \\
+    Corriente de entrada                 & Continua & Continua & Pulsante \\
+    Corriente de salida                  & Pulsante & Continua & Continua \\
+    Interruptor referido a tierra        & Sí & Sí & No \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+
+
+
+\subsection{Planteamiento del problema}
+
+Los convertidores de cuarto orden ofrecen ventajas relevantes para aplicaciones
+con fuentes de tensión variable o sensibles al rizado de la corriente de entrada
+\cite{jamadar2026stasmc}. Sin embargo, estas ventajas se obtienen a cambio de una
+dinámica considerablemente más compleja que la de los convertidores de segundo
+orden.
+
+En primer lugar, la red $L_1$--$C_s$--$L_2$ introduce un modo resonante interno
+cuya frecuencia queda determinada por los elementos reactivos, pero cuyo
+amortiguamiento depende únicamente de los elementos parásitos del circuito. El
+resultado es un modo débilmente amortiguado e incierto, que se manifiesta como
+oscilaciones (\textit{ringing}) en los estados internos del convertidor y como
+sobretensiones sobre los semiconductores. En segundo lugar, la función de
+transferencia presenta un cero en el semiplano derecho, cuyo
+comportamiento de fase no mínima limita el ancho de banda alcanzable al
+realimentar la tensión de salida.
+
+A lo anterior se suma que el ciclo de trabajo es la única variable manipulada y
+actúa simultáneamente sobre los cuatro estados acoplados del convertidor, de modo
+que toda acción de control orientada a regular la salida excita también la
+dinámica interna. Además, el modelo promediado es bilineal en el ciclo de
+trabajo, por lo que la ganancia de la planta, la ubicación del cero en el
+semiplano derecho, la frecuencia y el amortiguamiento del modo resonante varían
+con el punto de operación. Un controlador lineal sintonizado en un punto
+específico no puede responder de igual manear al mover el punto de operación.
+
+Finalmente, la ganancia de conversión $M(D) = D/(1-D)$ presenta una sensibilidad
+$\mathrm{d}M/\mathrm{d}D = 1/(1-D)^2$ que crece rápidamente para ciclos de
+trabajo elevados. Al considerar las pérdidas parásitas, la ganancia real alcanza
+un máximo y luego decrece, de manera que más allá de dicho punto la relación
+entre el ciclo de trabajo y la tensión de salida se invierte. Un controlador que
+no considere este límite puede llevar al convertidor a un punto de operación
+inestable, con corrientes y esfuerzos de tensión capaces de dañar sus
+componentes.
+
+En consecuencia, el control de convertidores de cuarto orden requiere una
+estrategia que amortigüe activamente la dinámica interna, opere dentro de las
+limitaciones impuestas por el cero en el semiplano derecho, mantenga su
+desempeño en un rango amplio de puntos de operación y respete los límites
+físicos del convertidor.
+
+

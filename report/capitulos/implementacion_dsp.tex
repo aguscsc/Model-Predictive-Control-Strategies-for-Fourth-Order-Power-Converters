@@ -1,0 +1,69 @@
+\section{Implementación del control en el DSP}\label{sec:implementacion_dsp}
+
+El filtro de Kalman, el controlador predictivo y el PI diseñados en el
+Capítulo~\ref{sec:control} se ejecutan en la tarjeta LAUNCHXL-F28379D, sobre la
+misma cadena de modulación y medición descrita en la Sección~\ref{sec:adquisicion}.
+Este capítulo resume la estructura del \textit{firmware} sin entrar en el detalle del
+código.
+
+\subsection{Ciclo de control}
+
+Todo el control ocurre en una única interrupción que se ejecuta una vez por período
+de conmutación. En cada período primero se leen las mediciones, el filtro de Kalman actualiza
+la estimación de los estados y de las perturbaciones, luego el controlador calcula el nuevo
+ciclo de trabajo y este se entrega al modulador para que este lo aplique al comienzo del período
+siguiente. Este retardo de un período es el mismo que se consideró en el modelo y en
+la simulación, por lo que el controlador del DSP es el mismo que se validó en MATLAB.
+
+La única exigencia del ciclo es terminar dentro de los 10~$\mu$s del período. En la
+práctica esto obligó a compilar con optimización, ya que la primera versión superaba
+el período, se ejecutaba sólo cada varios ciclos y el lazo se volvía inestable. La
+versión final ocupa cerca de 6~$\mu$s.
+
+\subsection{Del diseño al código}
+
+Las matrices del filtro y del controlador son generadas por un \textit{script} de
+MATLAB que las calcula a partir del modelo y genera directamente el código C que las
+utiliza, de modo que cualquier cambio en el diseño llega al DSP sin errores de
+transcripción. Además, las capturas del prototipo se reprocesan en MATLAB con el mismo
+filtro, lo que permite confirmar que el DSP calcula lo mismo que el diseño.
+
+\subsection{Operación segura}
+
+El \textit{firmware} vigila la corriente de entrada y la tensión de salida en cada
+período. Si alguna de estas supera su límite, o si el filtro llegase a perder la estimación, el
+interruptor se apaga de inmediato por hardware y el convertidor queda detenido hasta
+que el usuario lo reinicie. El arranque se hace en lazo abierto, subiendo el ciclo de
+trabajo de forma gradual, y el controlador predictivo se activa sólo una vez que la
+tensión de salida está dentro del rango donde su diseño es válido
+(Sección~\ref{sec:sim_control}).
+
+\subsection{Controlador PI y \textit{dither}}
+
+El PI de referencia corre en el mismo \textit{firmware}, con el mismo muestreo, los
+mismos límites y las mismas protecciones que el controlador predictivo, y es posible
+cambiar de un controlador a otro sin perturbar el ciclo de trabajo. Así ambos se
+comparan en condiciones idénticas.
+
+Como el modulador sólo dispone de 500 niveles de ciclo de trabajo, el valor necesario
+para 20~V queda entre dos niveles y el PI tiende a oscilar entre ambos. Para evitarlo, el error de redondeo de cada
+período se arrastra al siguiente (\textit{dither}), de modo que en promedio se aplica
+el ciclo de trabajo exacto. Su efecto se analiza en el Capítulo~\ref{sec:resultados}.
+
+\subsection{Supervisión y captura}
+
+El DSP se comunica por puerto serie con un computador, desde donde se arranca y se
+detiene el convertidor, se elige el controlador y se solicitan capturas de las
+mediciones y de las estimaciones. Una interfaz en Python guarda estas capturas, que
+son la base de todos los resultados del capítulo siguiente.
+La Figura~\ref{fig:gui} muestra la interfaz durante un ensayo.
+
+\begin{figure}[htb]
+  \centering
+  \includegraphics[width=\textwidth]{figuras/gui_sepic.png}
+  \caption{Interfaz de supervisión. A la izquierda se muestran las mediciones, las
+  estimaciones del filtro y los comandos, y a la derecha la evolución de $v_o$, de las
+  corrientes y del ciclo de trabajo durante un arranque con rampa en lazo abierto. Las
+  zonas verde y azul indican los intervalos con el MPC y el PI activos, respectivamente.}
+  \label{fig:gui}
+\end{figure}

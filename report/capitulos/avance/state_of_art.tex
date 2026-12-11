@@ -1,0 +1,164 @@
+\section{Alternativas de solución}\label{sec:estado_arte}
+% =====================================================================
+% Capítulo 2: Alternativas de solución (estado del arte)
+% Paquetes: booktabs, multirow (opcional)
+% Referencias en estado_del_arte.bib (revisar campos marcados TODO)
+% =====================================================================
+
+Actualmente, los problemas expuestos en el capítulo anterior pueden ser afrontados de distintas maneras. Existen soluciones pasivas, las cuales añaden redes $RC$ para amortiguar el modo interno, así también técnicas de control lineal clásico, no lineal y control predictivo.
+
+A continuación se revisa cada una, indicando si corresponde a una solución implementada comercialmente o en el ámbito académico.
+% ---------------------------------------------------------------------
+\subsection{Soluciones pasivas y de diseño}
+
+La forma más directa de abordar la resonancia interna es modificar el circuito.
+La práctica comercial más difundida consiste en agregar una red RC de
+amortiguamiento en paralelo con el condensador de acoplamiento $C_s$, que
+introduce una resistencia efectiva en la red $L_1$--$C_s$--$L_2$ sin afectar el
+punto de operación \cite{ti_slvafj6}. Esta
+solución es simple y efectiva, pero disipa potencia en los componentes agregados, disminuyendo la eficiencia del convertidor.
+
+Una segunda alternativa ampliamente adoptada por fabricantes de circuitos integrados, es el uso de inductores acoplados sobre un mismo núcleo. Con un
+acoplamiento suficientemente estrecho, el par de polos complejos y el par de
+ceros complejos asociados a la resonancia interna desaparecen de la función de
+transferencia y el convertidor se comporta de forma similar a
+uno de segundo orden. A cambio, se requiere un
+componente magnético especializado, cuya inductancia mutua y de fuga deben
+controlarse con precisión, ya que la inductancia de fuga introduce a su vez una
+resonancia adicional que depende de la resistencia de los devanados
+\cite{adi_an1366}.
+
+Finalmente, en el ámbito académico se han propuesto metodologías de selección de
+componentes pasivos orientadas a garantizar la estabilidad. De Nardo y Femia
+identifican como origen de la inestabilidad del lazo de corriente un par de
+ceros complejos en el semiplano derecho de la función de transferencia
+ciclo de entrada salida, y proponen seleccionar inductores y condensadores
+reales de modo que solo persista un cero en el semiplano derecho
+\cite{denardo2008}.
+
+Estas soluciones actúan sobre la planta y no sobre el controlador. Resuelven en
+distinto grado el problema de la resonancia, pero no abordan la variación del
+punto de operación ni el manejo de restricciones, y restringen el espacio de
+diseño del convertidor.
+
+% ---------------------------------------------------------------------
+\subsection{Control lineal clásico}
+
+El control de tensión con compensadores de tipo II o tipo III y el control en modo
+corriente constituyen el estándar en los controladores
+integrados comerciales. Las mediciones experimentales de Ridley sobre un SEPIC
+con inductores independientes muestran que, en modo tensión, la función de
+transferencia control/salida presenta un par de ceros complejos cuyo
+amortiguamiento varía con el punto de operación y que pueden desplazarse al
+semiplano derecho en función de los elementos parásitos, siendo el caso más
+desfavorable el de baja tensión de entrada y plena carga \cite{ridley_part1}.
+
+El control en modo corriente mejora considerablemente la respuesta, ya que el
+lazo interno hace que el convertidor se comporte como
+una fuente de corriente que alimenta al condensador de salida y la carga. Sin
+embargo, con inductores independientes, el control en modo corriente no modifica
+las características de la segunda resonancia \cite{ridley_part3}. En el ámbito
+académico, también se han propuesto métodos de sintonía de los parámetros del
+controlador mediante algoritmos de optimización, como algoritmos genéticos
+\cite{ali2020genetic}, los que mejoran el ajuste en un punto de operación sin
+modificar la estructura de realimentación.
+
+
+% ---------------------------------------------------------------------
+\subsection{Control no lineal}
+
+Dado que los convertidores de cuarto orden son sistemas no lineales y de fase no mínima,
+diversos trabajos académicos han propuesto estrategias de control no lineal,
+principalmente control por modo deslizante (SMC). Komurcugil \emph{et al.}
+proponen un SMC indirecto para convertidores SEPIC \cite{komurcugil2020ismc};
+Alassi \emph{et al.} presentan un SMC adaptativo que ajusta continuamente sus
+ganancias modificando la dinámica de la superficie de deslizamiento
+\cite{alassi2019asmc} y otros trabajos reducen el modelo de cuarto orden
+mediante técnicas de reducción de orden antes de diseñar el controlador.
+
+El SMC ofrece robustez frente a variaciones paramétricas y de punto de operación,
+lo que lo hace atractivo para este tipo de convertidores. No obstante, su
+implementación directa conduce a frecuencia de conmutación variable o requiere
+técnicas adicionales para fijarla. Varios de los trabajos revisados se validan
+únicamente en simulación, y aquellos basados en modelos reducidos renuncian
+explícitamente a representar la dinámica interna.
+
+% ---------------------------------------------------------------------
+\subsection{Control predictivo basado en modelo}
+
+El control predictivo en convertidores DC-DC se divide principalmente en dos
+variantes: 
+\begin{itemize}
+  \item MPC de conjunto de control finito (FCS-MPC), en el que el
+controlador selecciona directamente el estado del interruptor
+\item el MPC de
+conjunto de control continuo (CCS-MPC), en el que se calcula un ciclo de trabajo
+aplicado mediante un modulador \cite{maureira2026predictive}
+\end{itemize}
+
+Guler \emph{et al.} proponen un FCS-MPC con ajuste automático del factor de
+ponderación, motivado porque el MPC convencional requiere reajustar dicho factor
+cuando cambia el punto de operación, lo que se manifiesta como incapacidad de
+mantener constante la frecuencia de conmutación \cite{guler2021mpc}. Este
+resultado ilustra una limitación estructural del FCS-MPC en convertidores de un
+solo interruptor, con solo dos acciones posibles, la frecuencia de conmutación
+queda determinada indirectamente por los pesos de la función de costo.
+
+Trabajos posteriores del mismo grupo adoptan estructuras en cascada. En
+\cite{jamadar2026stasmc}, un lazo externo basado en el algoritmo
+\emph{super-twisting} genera la referencia de la corriente del inductor de
+entrada a partir del error de tensión, y un MPC controla dicha corriente. En
+\cite{jamadar2026vmpc}, la referencia de corriente se genera dentro del propio
+algoritmo predictivo a partir de la tensión predicha, eliminando el regulador
+externo. Ambos trabajos reportan validación experimental bajo variaciones de
+tensión de entrada, carga y referencia. En ambos casos, la variable
+controlada directamente es una única corriente de inductor.
+
+Por otra parte, existen formulaciones de MPC sobre el modelo de estado del
+SEPIC que operan sobre el ciclo de trabajo. Rajaona y Akyazi formulan un MPC
+sobre un modelo de estado discreto, incorporando restricciones sobre el ciclo de
+trabajo y sintonizando los pesos de la función de costo mediante el criterio
+ITAE \cite{rajaona2025implementation}. Sin embargo, sólo se exponen resultados en simulación. 
+
+% ---------------------------------------------------------------------
+\subsection{Síntesis}
+
+La Tabla~\ref{tab:estado_arte} resume las alternativas revisadas frente a los
+requerimientos planteados en la Sección~\ref{sec:problema}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Comparación de las alternativas de solución revisadas.}
+  \label{tab:estado_arte}
+  \small
+  \begin{tabular}{lccccc}
+    \toprule
+    Alternativa & Tipo & \makecell{Amortigua\\din. interna}
+      & \makecell{Rango de\\operación} & Restricciones
+      & \makecell{Validación\\experimental} \\
+    \midrule
+    Red RC en $C_s$          & Comercial & Sí (pasivo) & Parcial & No & Sí \\
+    Inductores acoplados     & Comercial & Elimina     & Parcial & No & Sí \\
+    Selección de componentes & Académica & Parcial     & Parcial & No & --- \\
+    PI modo tensión          & Comercial & No          & No      & No & Sí \\
+    Modo corriente           & Comercial & No          & Parcial & Parcial & Sí \\
+    SMC                      & Académica & Parcial     & Sí      & No & Parcial \\
+    FCS-MPC                  & Académica & No          & Parcial & Sí & Sí \\
+    Cascada SMC/MPC          & Académica & No          & Sí      & Parcial & Sí \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+De la revisión se desprende que las soluciones que eliminan o amortiguan la
+resonancia interna lo hacen modificando el circuito, a costa de pérdidas,
+componentes magnéticos especializados o restricciones de diseño. Las estrategias
+de control, en cambio, mejoran la regulación de la tensión de salida y la
+robustez frente al punto de operación, pero en los trabajos revisados controlan sólamente
+directamente una o dos variables, la tensión de salida y una corriente de
+inductor, o emplean modelos de orden reducido. En consecuencia, la dinámica de
+la red $L_1$--$C_s$--$L_2$ queda como dinámica no controlada directamente, y su
+amortiguamiento sigue dependiendo de los elementos parásitos. No se identificaron,
+entre los trabajos revisados, estrategias de control que actúen de forma
+explícita sobre los cuatro estados del convertidor con un modelo que incluya sus
+elementos parásitos y que evalúen experimentalmente el amortiguamiento de los
+estados internos.

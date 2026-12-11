@@ -1,0 +1,496 @@
+\section{Resultados a la fecha y próximos pasos}\label{sec:avances}
+
+\subsection{Resultados obtenidos}
+\begin{itemize}
+  \item \textbf{Diseño:} punto de operación y componentes definidos y verificados en continua.
+  \item \textbf{Modelado:} cadena completa desde las ecuaciones conmutadas hasta el modelo discreto.
+  \item \textbf{Hardware:} PCB diseñada y componentes disponibles.
+  \item \textbf{Simulación en lazo abierto (LTspice):} operativa, con modelo del TC4420, arranque suave.
+  \item \textbf{Simulación en lazo cerrado  MPC (Matlab/Simulink):} operativa, con modelo ideal y no ideal.
+\end{itemize}
+
+
+\subsection{Diseño y modelación del convertidor}
+\label{sec:modelacion}
+Para el diseño del convertidor, primero se derivó el modelo conmutado sin componentes parásitas para obtener los valores de componentes ideales y analizar el comportamiento ideal de estos.
+
+\begin{figure}[hbt]
+  \begin{center}
+    \includegraphics[width=0.8\textwidth]{figuras/sepic.png}
+  \end{center}
+  \caption{sepic ideal \cite{rajaona2025implementation}}\label{fig:sepic}
+\end{figure}
+
+
+\begin{figure}[hbt]
+  \centering
+  \begin{subfigure}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figuras/sepic_on.png}
+    \caption{Interruptor cerrado ($0 < t < DT_s$).}
+    \label{fig:sepic_on}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figuras/sepic_off.png}
+    \caption{Interruptor abierto ($DT_s < t < T_s$).}
+    \label{fig:sepic_off}
+  \end{subfigure}
+  \caption{Circuitos equivalentes del SEPIC en modo de conducción continua.}
+  \label{fig:sepic_estados}
+\end{figure}
+
+\subsection{Modelo conmutado}
+
+Con el vector de estado $\mathbf{x} = [\,i_{L1},\; i_{L2},\; v_{C1},\; v_{C2}\,]^T$,
+el SEPIC en modo de conducción continua posee dos estados,
+mostrados en la Figura~\ref{fig:sepic_estados}.
+
+Con el interruptor cerrado ($0 < t < DT_s$, Figura~\ref{fig:sepic_on}):
+\begin{equation}
+\begin{aligned}
+L_1 \frac{di_{L1}}{dt} &= V_s, &
+L_2 \frac{di_{L2}}{dt} &= v_{C1}, \\
+C_1 \frac{dv_{C1}}{dt} &= -i_{L2}, &
+C_2 \frac{dv_{C2}}{dt} &= -\frac{v_{C2}}{R}.
+\end{aligned}
+\label{eq:sepic_on}
+\end{equation}
+
+Con el interruptor abierto ($DT_s < t < T_s$, Figura~\ref{fig:sepic_off}):
+\begin{equation}
+\begin{aligned}
+L_1 \frac{di_{L1}}{dt} &= V_s - v_{C1} - v_{C2}, &
+L_2 \frac{di_{L2}}{dt} &= -v_{C2}, \\
+C_1 \frac{dv_{C1}}{dt} &= i_{L1}, &
+C_2 \frac{dv_{C2}}{dt} &= i_{L1} + i_{L2} - \frac{v_{C2}}{R}.
+\end{aligned}
+\label{eq:sepic_off}
+\end{equation}
+
+En forma matricial, cada intervalo se escribe como
+$\dot{\mathbf{x}} = \mathbf{A}_{on}\mathbf{x} + \mathbf{B}V_s$ y
+$\dot{\mathbf{x}} = \mathbf{A}_{off}\mathbf{x} + \mathbf{B}V_s$, con
+\begin{equation}
+\mathbf{A}_{on} =
+\begin{bmatrix}
+0 & 0 & 0 & 0 \\[1ex]
+0 & 0 & \dfrac{1}{L_2} & 0 \\[2ex]
+0 & -\dfrac{1}{C_1} & 0 & 0 \\[2ex]
+0 & 0 & 0 & -\dfrac{1}{R\,C_2}
+\end{bmatrix},
+\quad
+\mathbf{A}_{off} =
+\begin{bmatrix}
+0 & 0 & -\dfrac{1}{L_1} & -\dfrac{1}{L_1} \\[2ex]
+0 & 0 & 0 & -\dfrac{1}{L_2} \\[2ex]
+\dfrac{1}{C_1} & 0 & 0 & 0 \\[2ex]
+\dfrac{1}{C_2} & \dfrac{1}{C_2} & 0 & -\dfrac{1}{R\,C_2}
+\end{bmatrix},
+\quad
+\mathbf{B} =
+\begin{bmatrix} \dfrac{1}{L_1} \\[2ex] 0 \\[1ex] 0 \\[1ex] 0 \end{bmatrix}.
+\label{eq:matrices_conmutadas}
+\end{equation}
+
+\subsection{Dimensionamiento de componentes}
+
+El rizado de cada variable de estado se obtiene a partir de su pendiente durante
+el intervalo de conducción \eqref{eq:sepic_on}, multiplicada por su duración
+$DT_s$. Considerando que en régimen permanente $V_{C1} = V_s$ e
+$I_{L2} = I_o = V_o/R$, se tiene
+\begin{equation}
+\Delta i_{L1} = \frac{V_s D T_s}{L_1}, \qquad
+\Delta i_{L2} = \frac{V_s D T_s}{L_2}, \qquad
+\Delta v_{C1} = \frac{I_o D T_s}{C_1}, \qquad
+\Delta v_{C2} = \frac{I_o D T_s}{C_2}.
+\label{eq:rizados}
+\end{equation}
+
+Despejando cada elemento a partir del rizado de diseño se obtienen las
+ecuaciones:
+\begin{equation}
+L_1 = \frac{V_s D T_s}{\Delta i_{L1}}, \qquad
+L_2 = \frac{V_s D T_s}{\Delta i_{L2}}, \qquad
+C_1 = \frac{I_o D T_s}{\Delta v_{C1}}, \qquad
+C_2 = \frac{I_o D T_s}{\Delta v_{C2}}.
+\label{eq:diseno}
+\end{equation}
+
+La Tabla~\ref{tab:dimensionamiento} resume los rizados especificados y los
+valores resultantes para el punto de operación de la Tabla~\ref{tab:espec}.
+
+\begin{table}[ht]
+\centering
+\caption{Rizados especificados y valores de los elementos reactivos.}
+\label{tab:dimensionamiento}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Elemento & Rizado especificado & Rizado absoluto & Valor \\
+\midrule
+$L_1$ & 30\,\% de $I_{L1}$ & 0,25~A  & 300~$\mu$H \\
+$L_2$ & 30\,\% de $I_{L2}$ & 0,15~A  & 500~$\mu$H \\
+$C_1$ & 5\,\% de $V_{C1}$  & 0,60~V  & 5,2~$\mu$F \\
+$C_2$ & 1\,\% de $V_{C2}$  & 0,20~V  & 15,625~$\mu$F \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Modelo promediado}
+
+Ponderando cada subsistema por la fracción del período en que está activo, se
+obtiene el modelo promediado de gran señal
+\begin{equation}
+\dot{\mathbf{x}} = \mathbf{A}(d)\,\mathbf{x} + \mathbf{B}\,V_s, \qquad
+\mathbf{A}(d) = d\,\mathbf{A}_{on} + (1-d)\,\mathbf{A}_{off},
+\label{eq:promediado_def}
+\end{equation}
+donde $\mathbf{B}$ es igual en ambos intervalos. Desarrollando
+\eqref{eq:promediado_def} se obtiene
+\begin{equation}
+\frac{d}{dt}
+\begin{bmatrix} i_{L1} \\ i_{L2} \\ v_{C1} \\ v_{C2} \end{bmatrix}
+=
+\begin{bmatrix}
+0 & 0 & -\dfrac{1-d}{L_1} & -\dfrac{1-d}{L_1} \\[2ex]
+0 & 0 & \dfrac{d}{L_2} & -\dfrac{1-d}{L_2} \\[2ex]
+\dfrac{1-d}{C_1} & -\dfrac{d}{C_1} & 0 & 0 \\[2ex]
+\dfrac{1-d}{C_2} & \dfrac{1-d}{C_2} & 0 & -\dfrac{1}{R\,C_2}
+\end{bmatrix}
+\begin{bmatrix} i_{L1} \\ i_{L2} \\ v_{C1} \\ v_{C2} \end{bmatrix}
++
+\begin{bmatrix} \dfrac{1}{L_1} \\[2ex] 0 \\[1ex] 0 \\[1ex] 0 \end{bmatrix}
+V_s .
+\label{eq:modelo_promedio}
+\end{equation}
+
+El modelo resultante es bilineal en $d$, ya que el ciclo de trabajo multiplica
+a las variables de estado. Esta característica da origen a la dependencia del
+punto de operación descrita en la Sección~\ref{sec:problema}.
+
+Linealizando el modelo en torno al punto de operación $(\mathbf{X}, D)$, con
+$\mathbf{x} = \mathbf{X} + \hat{\mathbf{x}}$, $d = D + \hat{d}$ y $V_s = V_S + \hat{v}_s$,
+y despreciando los productos de pequeñas señales, se obtiene
+\begin{equation}
+\dot{\hat{\mathbf{x}}} = \hat{\mathbf{A}}\,\hat{\mathbf{x}}
++ \hat{\mathbf{B}}_d\,\hat{d} + \mathbf{B}\,\hat{v}_s ,
+\label{eq:pequena_senal}
+\end{equation}
+con $D' = 1 - D$ y
+\begin{equation}
+\hat{\mathbf{A}} =
+\begin{bmatrix}
+0 & 0 & -\dfrac{D'}{L_1} & -\dfrac{D'}{L_1} \\[2ex]
+0 & 0 & \dfrac{D}{L_2} & -\dfrac{D'}{L_2} \\[2ex]
+\dfrac{D'}{C_1} & -\dfrac{D}{C_1} & 0 & 0 \\[2ex]
+\dfrac{D'}{C_2} & \dfrac{D'}{C_2} & 0 & -\dfrac{1}{R\,C_2}
+\end{bmatrix},
+\qquad
+\hat{\mathbf{B}}_d =
+\begin{bmatrix}
+\dfrac{V_{C1} + V_{C2}}{L_1} \\[2ex]
+\dfrac{V_{C1} + V_{C2}}{L_2} \\[2ex]
+-\dfrac{I_{L1} + I_{L2}}{C_1} \\[2ex]
+-\dfrac{I_{L1} + I_{L2}}{C_2}
+\end{bmatrix}
+=
+\begin{bmatrix}
+\dfrac{V_S}{D' L_1} \\[2ex]
+\dfrac{V_S}{D' L_2} \\[2ex]
+-\dfrac{I_o}{D' C_1} \\[2ex]
+-\dfrac{I_o}{D' C_2}
+\end{bmatrix}.
+\label{eq:matrices_ps}
+\end{equation}
+
+La salida de interés es la tensión de salida, $\hat{v}_o = \mathbf{C}\,\hat{\mathbf{x}}$, con
+$\mathbf{C} = \begin{bmatrix} 0 & 0 & 0 & 1 \end{bmatrix}$.
+
+Ahora, un vez obtenido el modelo de pequña señal es posible analizar el comportamiento dinámico ideal del convertidor en el punto de operación dado.
+
+
+El modelo \eqref{eq:pequena_senal} se evaluó numéricamente en MATLAB para el
+punto de operación de la Tabla~\ref{tab:espec}. Los valores propios de
+$\hat{\mathbf{A}}$ revelan dos pares de polos complejos conjugados
+(Tabla~\ref{tab:polos}). El par asociado a la carga presenta amortiguamiento
+proporcionado por $R$, mientras que el par asociado a la red $L_1$--$C_1$--$L_2$
+se ubica sobre el eje imaginario ($\zeta = 0$), dado que el modelo ideal no
+incluye elementos disipativos en dicha red.
+
+\begin{table}[ht]
+\centering
+\caption{Polos y ceros de la función de transferencia $\hat{v}_o/\hat{d}$ en el punto de operación nominal (modelo ideal).}
+\label{tab:polos}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+ & Valor [rad/s] & $\omega_n$ [rad/s] & $f_n$ [Hz] & $\zeta$ \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Polos}} \\
+Modo resonante interno & $\pm j\,15\,504$           & 15\,504 & 2\,467,5 & 0      \\
+Modo de salida         & $-800 \pm j\,6\,882$       & 6\,928  & 1\,102,7 & 0,115  \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Ceros}} \\
+Par complejo           & $\pm j\,15\,504$           & 15\,504 & 2\,467,5 & 0      \\
+Cero real (SPD)        & $+48\,000$                 & 48\,000 & 7\,639,4 & ---    \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+De lo observado en los resultados provistos por MATLAB al analizar los polos y ceros del modelo de pequeña señal ideal, la salida no puede observar el modo interno, para encontrar la cause de esto se
+empleó la forma vectorial del test de observabilidad de
+Popov--Belevitch--Hautus: un modo de $\hat{\mathbf{A}}$ es inobservable desde
+$\hat{v}_o = \mathbf{C}\hat{\mathbf{x}}$ si y solo si su vector propio
+$\mathbf{v}$ satisface $\mathbf{C}\mathbf{v} = 0$. Con
+$\mathbf{C} = [\,0\;\;0\;\;0\;\;1\,]$, esto exige
+$\mathbf{v} = [\,v_1\;\;v_2\;\;v_3\;\;0\,]^T$. Imponiendo
+$\hat{\mathbf{A}}\mathbf{v} = \lambda\mathbf{v}$ a partir de \eqref{eq:matrices_ps}:
+\begin{align}
+\frac{D'}{C_2}\,(v_1 + v_2) &= 0
+  &&\Rightarrow\; v_2 = -v_1, \label{eq:obs1}\\
+-\frac{D'}{L_1}\,v_3 = \lambda v_1, \quad
+\frac{D}{L_2}\,v_3 &= \lambda v_2
+  &&\Rightarrow\; v_3\left(\frac{D}{L_2} - \frac{D'}{L_1}\right) = 0. \label{eq:obs2}
+\end{align}
+Para $v_3 \neq 0$, la condición de inobservabilidad es
+\begin{equation}
+\frac{L_1}{L_2} = \frac{D'}{D}.
+\label{eq:cond_obs}
+\end{equation}
+
+Esta condición puede expresarse en términos del criterio de diseño. De
+\eqref{eq:diseno}, $L_1/L_2 = (r_2 I_{L2})/(r_1 I_{L1})$, donde $r_1$ y $r_2$ son
+los rizados porcentuales de cada inductor. Del balance de carga de $C_1$ en
+régimen permanente, $D' I_{L1} = D I_{L2}$, por lo que
+$I_{L2}/I_{L1} = D'/D$. Sustituyendo en \eqref{eq:cond_obs}, se obtiene
+\begin{equation}
+r_1 = r_2 ,
+\label{eq:igual_rizado}
+\end{equation}
+es decir, el modo resonante interno es inobservable desde la tensión de salida
+exactamente cuando ambos inductores se dimensionan con igual rizado porcentual,
+como en este diseño.
+
+Adicionalmente, la tercera fila de $\hat{\mathbf{A}}\mathbf{v} = \lambda\mathbf{v}$
+entrega $v_1 = \lambda C_1 v_3$, que sustituida en \eqref{eq:obs2} permite
+obtener la frecuencia del modo inobservable:
+\begin{equation}
+\omega_r = \sqrt{\frac{D'}{L_1 C_1}} = \sqrt{\frac{D}{L_2 C_1}} ,
+\label{eq:omega_r}
+\end{equation}
+que para los valores de la Tabla~\ref{tab:dimensionamiento} resulta
+$\omega_r = 15\,504$~rad/s ($f_r = 2\,467{,}5$~Hz), en concordancia con el
+análisis numérico de la Tabla~\ref{tab:polos}. Dado que tanto
+\eqref{eq:cond_obs} como \eqref{eq:omega_r} dependen de $D$, la inobservabilidad
+es exacta solo en el punto de operación nominal.
+En consecuencia, un controlador que realimente únicamente la tensión de salida
+no puede percibir ni, por lo tanto, amortiguar este modo, el cual permanece
+presente en los estados internos $i_{L1}$, $i_{L2}$ y $v_{C1}$. Este
+comportamiento se verifica en simulación en la subsección~\ref{sec:simulacion}.
+
+\subsection{Instrumentación y circuito de disparo}
+\label{sec:instrumentacion}
+
+La estrategia de control propuesta requiere realimentación de estado completo,
+por lo que es necesario medir las cuatro variables de estado del convertidor.
+Las corrientes $i_{L1}$ e $i_{L2}$ se miden mediante resistencias \textit{shunt}
+de $50m\Omega$ y amplificadores de sensado de corriente INA240, seleccionados por
+su bajo impacto sobre el circuito de potencia, su rechazo a los transitorios de
+modo común propios de la conmutación PWM y su salida compatible con el rango de
+entrada de los conversores analógico-digitales de la tarjeta LaunchXL-F28379D.
+La tensión de salida $v_{C2}$ se mide mediante un divisor resistivo, mientras
+que la tensión del condensador de acoplamiento $v_{C1}$, al no estar referida a
+tierra, se obtiene a partir de dos canales del conversor analógico-digital.
+% TODO: completar con el detalle del acondicionamiento (valores del divisor,
+% ganancia del INA240, valor de los shunts).
+
+Para el accionamiento del MOSFET se emplea el circuito de disparo TC4420, de
+lado bajo y no inversor. Su uso es necesario porque las salidas digitales del
+DSP, de 3,3~V, no alcanzan la tensión de compuerta requerida por el IRFZ44N, y
+porque a 100~kHz la corriente de carga y descarga de la capacitancia de
+compuerta excede la capacidad de un pin de propósito general, con riesgo de
+conmutación lenta y de daño al pin.
+
+\subsection{Simulación en lazo abierto}
+\label{sec:simulacion}
+
+Primeo, se simuló el comportamiento ideal del circuito utilizando el \textit{Toolbox simscape electrical}. 
+
+En la figura \ref{fig:simulink_ideal} se puede apreciar el efecto descrito en la sección \ref{sec:modelacion}. Se observa un modo interno en régimen oscilatorio permanente invisible a la salida.
+
+Esto si bien está sujeto a componentes ideales, comprueba que el amortiguamiento de la oscilación interna depende netamente de las componentes parásitas de los inductores y capacitor de acople.
+
+\begin{figure}[h]
+  \begin{center}
+    \includegraphics[width=0.7\textwidth]{figuras/simulink_ideal.png}
+  \end{center}
+  \caption{simulink ideal}\label{fig:simulink_ideal}
+\end{figure}
+
+
+
+
+
+
+Luego, para verificar el dimensionamiento de la Sección~\ref{sec:modelacion}, se
+simuló el convertidor en lazo abierto en LTspice, incluyendo el modelo SPICE del
+fabricante para el circuito de disparo TC4420 y el modelo SPICE de los sensores de corriente INA240.
+
+\begin{figure}[hbt]
+  \begin{center}
+    \includegraphics[width=0.8\textwidth]{figuras/sim_ltspice.png}
+  \end{center}
+  \caption{Circuito simulado en LTspice}\label{fig:sim_ltspice}
+\end{figure}
+
+
+La Figura~\ref{fig:ss_4v} muestra las variables de estado en régimen
+permanente. Los valores medios obtenidos se muestran en la tabla \ref{tab:sim_lazo_abierto}, estos concuerdan con los valores calculados teóricamente, difiriendo en decimales. 
+Es importante mencionar que al momento de escribir este informe no se cuenta con los valores exactos de $ESR$ de los capacitores, por lo que los resultados de eficiencia y forma de onda de voltaje de salida están sujetos a cierta variación a la hora de implementar.
+
+Durante el transitorio, la Figura~\ref{fig:ss_4v} evidencia
+oscilaciones en los estados internos asociadas al modo resonante identificado en
+la Sección~\ref{sec:modelacion}, pero esta vez son amortiguadas por las componentes parásitas del convertidor.
+
+
+\begin{figure}
+  \begin{center}
+    \includegraphics[width=0.8\textwidth]{figuras/ss_4v.png}
+  \end{center}
+  \caption{Simulación LTspice 10ms}\label{fig:ss_4v}
+\end{figure}
+
+
+En la figura \ref{fig:ina} la señal roja es la corriente sensada y la señal verde es la salida del sensor de corriente INA420, como se muestra en la gráfica este presenta cierto desfase con la corriente sensada, esto se tendrá en cuenta a la hora de programar el algoritmo de control en hardware.
+
+\begin{figure}[hbt]
+  \begin{center}
+    \includegraphics[width=0.8\textwidth]{figuras/ina240.png}
+  \end{center}
+  \caption{Sensor de corriente}\label{fig:ina}
+\end{figure}
+
+
+
+
+\begin{table}[hbt]
+\centering
+\caption{Comparación entre valores calculados y simulados en lazo abierto.}
+\label{tab:sim_lazo_abierto}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Variable & Valor medio calc. & Valor medio sim. & Rizado calc. & Rizado sim. \\
+\midrule
+$i_{L1}$ & 0,833~A & 0,902~A  & 0,250~A (30,0\,\%) & 0,251~A (27,8\,\%) \\
+$i_{L2}$ & 0,500~A & 0,500~A  & 0,150~A (30,0\,\%) & 0,150~A (30,0\,\%) \\
+$v_{C1}$ & 12,00~V & 12,03~V  & 0,601~V (5,0\,\%)  & 0,818~V (6,8\,\%)  \\
+$v_{C2}$ & 20,00~V & 20,06~V  & 0,200~V (1,0\,\%)  & 0,265~V (1,3\,\%)  \\
+\midrule
+$I_o$    & 0,500~A & 0,502~A  & ---                & ---                \\
+$\eta$   & ---     & 92,9\,\% & ---                & ---                \\
+\bottomrule
+\end{tabular}
+\end{table}
+\pagebreak
+
+\subsection{Simulación lazo cerrado}
+
+\label{sec:sim_lazo_cerrado}
+Para la simulación de lazo cerrado se implementó un controlador predictivo basado en un model del convertidor con realimentación de estados completa, este fue sintonizado utilizando el criterio de
+\textit{Bryson} para tener valores base en la matriz de pesos del controlador.
+
+\begin{equation}
+Q_{ii} = \frac{1}{(\Delta x_{i,\max})^2}, \qquad
+R = \frac{1}{(\Delta d_{\max})^2},
+\label{eq:bryson}
+\end{equation}
+donde $\Delta x_{i,\max}$ y $\Delta d_{\max}$ corresponden a las desviaciones
+máximas admisibles de cada estado y del ciclo de trabajo respecto del punto de
+operación. Estos valores se ajustaron posteriormente en simulación.
+% TODO: tabla con los valores de Delta x_max, Delta d_max y los pesos finales.
+
+\begin{table}[ht]
+\centering
+\caption{Desviaciones máximas admisibles y pesos resultantes según la regla de Bryson.}
+\label{tab:bryson}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+Término & Desviación máxima & Valor absoluto & Peso \\
+\midrule
+$\hat{i}_{L1}$                 & 10\,\% de $I_{L1}$ & 0,083~A & $1{,}44 \times 10^{2}$ \\
+$\hat{i}_{L2}$                 & 10\,\% de $I_{L2}$ & 0,050~A & $4{,}00 \times 10^{2}$ \\
+$\hat{v}_{C1}$                 & ---                & 0,50~V  & $4{,}00$ \\
+$\hat{v}_{C2}$                 & ---                & 0,05~V  & $4{,}00 \times 10^{2}$ \\
+$\hat{i}_{L1} - \hat{i}_{L2}$  & ---                & 0,01~A  & $1{,}00 \times 10^{4}$ \\
+\midrule
+$\hat{d}$                      & ---                & 0,025   & $1{,}60 \times 10^{3}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+
+Dado que el controlador predice con un modelo lineal obtenido en un punto de
+operación fijo, cualquier discrepancia entre el modelo y la planta, como la
+producida por un cambio de carga, se traduce en un error en régimen permanente
+de la tensión de salida. Para eliminarlo se adoptó una formulación libre de
+\textit{offset} \cite{pannocchia2003offset, maeder2009offset}: el modelo de
+predicción se aumenta con un estado de perturbación $\mathbf{w}_k$ de dinámica
+integradora,
+\begin{equation}
+\begin{aligned}
+\hat{\mathbf{x}}_{k+1} &= \mathbf{A}_d\,\hat{\mathbf{x}}_k
+  + \mathbf{B}_d\,\hat{d}_k + \mathbf{B}_w\,\mathbf{w}_k, \\
+\mathbf{w}_{k+1} &= \mathbf{w}_k ,
+\end{aligned}
+\label{eq:modelo_aumentado}
+\end{equation}
+el cual se estima en línea mediante un observador a partir de las mediciones de
+estado. Con la perturbación estimada se recalculan en cada instante los valores
+objetivo de estado y de ciclo de trabajo en régimen permanente, que el MPC
+utiliza como referencia.
+% TODO: indicar qué representa B_w (perturbación de entrada o de salida),
+% el tipo de observador y su sintonía, y si se implementó el cálculo de objetivos.
+\begin{figure}[hbt]
+  \begin{center}
+    \includegraphics[width=0.8\textwidth]{figuras/MPC_matlab.png}
+  \end{center}
+  \caption{}\label{fig:MPC_matlab}
+\end{figure}
+
+\pagebreak
+
+\subsubsection{Diseño PCB}
+
+Con todos los componentes seleccionados la PCB fue diseñada tal que contenga todos los componentes simulados en LTspice y que permita fácil acceso a mediciones.
+
+\begin{figure}[hbt]
+  \centering
+  \begin{subfigure}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figuras/pcb.png}
+    \caption{Capa inferior (B.Cu) en KiCad.}
+    \label{fig:PCB}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figuras/pcb_3d.png}
+    \caption{Vista 3D.}
+    \label{fig:PCB_3d}
+  \end{subfigure}
+  \caption{Diseño de la placa de circuito impreso del convertidor SEPIC.}
+  \label{fig:pcb_diseno}
+\end{figure}
+
+
+\subsection{Próximos pasos}
+\begin{enumerate}
+  \item impresión y construcción de PCB.
+  \item Aplicar diferentes técnicas para sintonizar el controlador MPC.
+  \item \textit{Firmware} para el C2000.
+  \item Validación en hardware: trazas de osciloscopio e identificación de parásitos.
+  \item Análisis de robustez frente a deriva de parámetros parásitos.
+\end{enumerate}
+La Sección~\ref{sec:tiempo} detalla el cronograma.

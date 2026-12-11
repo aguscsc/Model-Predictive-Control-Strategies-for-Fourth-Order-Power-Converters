@@ -1,0 +1,95 @@
+%% ============================================================
+%%  Informe final — Proyecto electrónico
+%%  Depto. de Ingeniería Eléctrica, Universidad de Concepción
+%% ============================================================
+\documentclass[11pt,letterpaper]{article}      % Papel carta (8.5 x 11 in)
+
+% ---------- Idioma y codificación ----------
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla,es-noquoting]{babel} % es-tabla: "Tabla" en vez de "Cuadro"
+
+% ---------- Fuente: Times (sólo fuentes romanas) ----------
+\usepackage{mathptmx}                          % Times para texto y matemáticas
+
+% ---------- Márgenes: 2.5 cm en los cuatro costados ----------
+\usepackage[letterpaper,margin=2.5cm]{geometry}
+
+% ---------- Paquetes de apoyo ----------
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{etoolbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{microtype}
+\usepackage{tikz}                              % para la carta Gantt / diagramas
+\usepackage{makecell}
+\usetikzlibrary{positioning,calc,babel}
+\usepackage[hidelinks]{hyperref}               % cargar al final
+\usepackage{subcaption}
+% ---------- Numeración: número centrado al pie ----------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+\fancypagestyle{plain}{%
+  \fancyhf{}\fancyfoot[C]{\thepage}%
+  \renewcommand{\headrulewidth}{0pt}}
+
+% ---------- Encabezados: cada capítulo en página nueva ----------
+\pretocmd{\section}{\clearpage}{}{}
+\titleformat{\section}{\large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\itshape}{\thesubsubsection}{1em}{}
+\titlespacing*{\section}{0pt}{0pt}{10pt}
+\titlespacing*{\subsection}{0pt}{12pt}{6pt}
+\titlespacing*{\subsubsection}{0pt}{10pt}{4pt}
+
+% ---------- Tablas: título ARRIBA / Figuras: título ABAJO ----------
+\captionsetup{font=small,labelfont=bf,labelsep=period}
+\captionsetup[table]{position=top}
+\captionsetup[figure]{position=bottom}
+
+% ---------- Listas ----------
+\setlist{itemsep=2pt,topsep=4pt,parsep=0pt}
+
+% ---------- Referencias (IEEE) ----------
+\renewcommand{\refname}{Referencias}
+\AtBeginDocument{\renewcommand{\refname}{Referencias}}
+
+% ============================================================
+%  DATOS DE LA PORTADA
+% ============================================================
+\newcommand{\titulo}{Estrategia de control predictivo para convertidores DC/DC de cuarto orden de alta densidad de potencia}
+\newcommand{\estudiante}{Agustín Torres Bobadilla}
+\newcommand{\profguia}{Lautaro Salazar Silva}  % verificar
+\newcommand{\fechaentrega}{10 de diciembre de 2026}
+\newcommand{\semestre}{2026-2}
+\newcommand{\tipoinforme}{Informe final}
+
+\begin{document}
+
+% ---------- Portada (sin número de página) ----------
+\input{portada}
+
+% ---------- Capítulos (informe final) ----------
+\input{capitulos/intro}            % 1. Introducción y objetivos
+\input{capitulos/problem}          % 2. Descripción del problema
+\input{capitulos/state_of_art}     % 3. Alternativas de solución
+\input{capitulos/diseno}           % 4. Diseño de la solución (costos y riesgos)
+\input{capitulos/implementacion}   % 5. Implementación (hardware, medición, ruido)
+\input{capitulos/control}          % 6. Control (Kalman, MPC, PI, simulación)
+\input{capitulos/implementacion_dsp} % 7. Implementación del control en el DSP
+\input{capitulos/resultados}       % 8. Resultados
+\input{capitulos/evaluacion}       % 9. Evaluación y conclusiones
+% El informe de avance se conserva en main_avance.tex y capitulos/avance/.
+
+% ---------- Referencias (formato IEEE) ----------
+\clearpage
+\bibliographystyle{IEEEtran}
+\bibliography{referencias}
+
+\end{document}

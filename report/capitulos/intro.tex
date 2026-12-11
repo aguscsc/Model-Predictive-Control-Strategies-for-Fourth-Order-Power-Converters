@@ -1,0 +1,25 @@
+\section{Introducción}
+
+Las topologías de convertidores DC-DC de cuarto orden, SEPIC, Zeta y Ćuk, permiten elevar y reducir tensión de salida con un único interruptor.
+Estos ofrecen ventajas relevantes frente a topologías más sencillas a cambio de una dinámica más compleja.
+
+
+Las soluciones existentes que abordan esta dinámica principalmente recaen en modificaciones del circuito y \textit{tradeoffs} de eficiencia, robustez y complejidad a cambio de sopesar las dinámicas internas de estos circuitos.
+
+
+En este documento se exponen las problemáticas que envuelven este tipo de convertidores, las alternativas actuales y una propuesta de solución para mejorar la implementación de estos.
+
+\subsection{Objetivos}
+% TODO: redactar el objetivo general (CCS-MPC con realimentación de estado
+% completo para un SEPIC, implementado en un DSP y validado experimentalmente).
+
+\textbf{Objetivos específicos:}
+\begin{itemize}
+  \item Diseñar la etapa de potencia del convertidor SEPIC y construir el prototipo.
+  \item Obtener un modelo promediado del convertidor, ideal y con elementos parásitos, discretizado y apto para predicción.
+  \item Diseñar e implementar en simulación el CCS-MPC y controladores de referencia (PI de tensión y PI en cascada).
+  \item Evaluar en simulación el amortiguamiento de los estados internos, el cumplimiento de restricciones y el desempeño en distintos puntos de operación.
+  \item Implementar el CCS-MPC en el DSP TMS320F28379D y validarlo experimentalmente frente a los controladores de referencia.
+  \item Analizar la robustez del controlador frente a la deriva de los parámetros parásitos.
+\end{itemize}
+% Nota: el objetivo de verificación en Ćuk se descartó del alcance; se comenta en la Sec.~\ref{sec:evaluacion}.

@@ -1,0 +1,45 @@
+\section{Gestión de tiempo}\label{sec:tiempo}
+
+El proyecto se desarrolla entre agosto y diciembre de 2026. Las actividades y los hitos se muestran
+en la carta Gantt de la Figura~\ref{fig:gantt}; el trazo oscuro indica el avance a la fecha de entrega.
+Los hitos son: PCB lista (fines de septiembre), línea base PI (fines de octubre), MPC validado en
+simulación (mediados de noviembre) y validación en hardware (inicios de diciembre).
+Las fechas futuras son tentativas.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=0.5cm,y=0.55cm,font=\scriptsize]
+  % semana 0 = 10 ago 2026; la entrega (19 oct) cae en la semana 10
+  \foreach \w/\l in {0/10 ago,1/17 ago,2/24 ago,3/31 ago,4/7 sep,5/14 sep,
+                     6/21 sep,7/28 sep,8/5 oct,9/12 oct,10/19 oct,11/26 oct,
+                     12/2 nov,13/9 nov,14/16 nov,15/23 nov,16/30 nov,
+                     17/7 dic,18/14 dic,19/21 dic}{
+    \node[anchor=south west,rotate=60,inner sep=1pt] at (\w+0.2,0.3) {\l};
+    \draw[gray!40] (\w,0.2) -- (\w,-11.7);}
+  \draw[gray!40] (20,0.2) -- (20,-11.7);
+  \draw[red,thick,dashed] (10,0.2) -- (10,-11.7) node[below] {Entrega avance};
+  % \act{fila}{inicio}{fin}{avance}{nombre}
+  \def\act#1#2#3#4#5{%
+    \node[anchor=east] at (-0.2,-#1) {#5};
+    \fill[blue!25] (#2,-#1-0.3) rectangle (#3,-#1+0.3);
+    \fill[blue!70!black] (#2,-#1-0.3) rectangle (#2+#4*#3-#4*#2,-#1+0.3);}
+  \act{1}{3}{4}{1}{A -- Selección de topología}
+  \act{2}{3}{5}{1}{B -- Diseño y simulación del convertidor}
+  \act{3}{4}{6}{1}{C -- Selección y compra de componentes}
+  \act{4}{5}{7}{0.5}{D -- Diseño y fabricación de PCB}
+  \act{5}{7}{9}{0}{E -- Montaje y validación en lazo abierto}
+  \act{6}{7}{10}{0.67}{F -- Algoritmo de control y simulación}
+  \act{7}{10}{13}{0}{G -- Implementación en DSP y cierre del lazo}
+  \act{8}{9}{11}{0}{H -- Definición de pruebas y perturbaciones}
+  \act{9}{13}{15}{0}{I -- Confección de circuitos de prueba}
+  \act{10}{15}{17}{0}{J -- Pruebas y comparación con control clásico}
+  \act{11}{17}{19}{0}{K -- Redacción del informe final}
+  % leyenda
+  \fill[blue!70!black] (0,-12.6) rectangle (0.6,-12.2);
+  \node[anchor=west] at (0.7,-12.4) {Completado};
+  \fill[blue!25] (5,-12.6) rectangle (5.6,-12.2);
+  \node[anchor=west] at (5.7,-12.4) {Planificado};
+\end{tikzpicture}
+\caption{Carta Gantt del proyecto. Las actividades posteriores al 19 de octubre son tentativas.}
+\label{fig:gantt}
+\end{figure}

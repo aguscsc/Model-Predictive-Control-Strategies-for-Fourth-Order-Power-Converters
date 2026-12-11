@@ -1,0 +1,90 @@
+\section{Evaluación de la solución y conclusiones}\label{sec:evaluacion}
+
+\subsection{Cumplimiento de objetivos}
+
+La Tabla~\ref{tab:objetivos} resume el estado de cada objetivo específico. La
+verificación en un convertidor Ćuk, planteada en el informe de avance, se descartó del
+alcance por tiempo, priorizando validar a fondo el controlador en el SEPIC.
+
+\begin{table}[htb]
+\centering
+\caption{Cumplimiento de los objetivos específicos.}
+\label{tab:objetivos}
+\begin{tabular}{@{}p{0.50\textwidth}p{0.11\textwidth}p{0.31\textwidth}@{}}
+\toprule
+Objetivo & Estado & Evidencia \\
+\midrule
+Diseñar la etapa de potencia y construir el prototipo & Cumplido &
+  Sec.~\ref{sec:modelacion}, \ref{sec:implementacion} \\
+Modelo promediado ideal y con parásitos, discretizado & Cumplido &
+  Sec.~\ref{sec:modelacion}, \ref{sec:modelo_control} \\
+CCS-MPC y controladores de referencia en simulación & Parcial &
+  Sec.~\ref{sec:mpc}, \ref{sec:pi}, sin PI en cascada \\
+Evaluar amortiguamiento, restricciones y puntos de operación & Parcial &
+  Sec.~\ref{sec:sim_control}, restricciones sólo por saturación \\
+Implementar el CCS-MPC en el DSP y validarlo experimentalmente & Cumplido &
+  Cap.~\ref{sec:implementacion_dsp}, \ref{sec:resultados} \\
+Robustez frente a la deriva de los parásitos & Cumplido &
+  Sec.~\ref{sec:resultados}, en simulación sobre la planta ajustada \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Alcances y limitaciones}
+
+Como las restricciones se imponen saturando el ciclo de trabajo, mientras ninguna está
+activa el MPC es exactamente un LQR con observador. El controlador implementado
+utiliza la formulación predictiva para el diseño, pero no resuelve una optimización
+en línea.
+
+En el prototipo ensamblado las pérdidas son unas seis veces mayores a las de diseño, un PI bien
+implementado (con \textit{dither}) iguala al MPC en régimen permanente y ante escalones
+de carga moderados. Las ventajas medidas del MPC son la velocidad de activación, el
+rechazo a escalones de $V_{in}$, la insensibilidad a la resolución del modulador y a
+los parásitos. Su ventaja en amortiguamiento existe en el modelo, pero queda en gran
+parte oculta por las pérdidas del propio circuito.
+
+Cabe destacar el desempeño del PI. Con sólo la tensión de salida como medición, dos
+ganancias y el \textit{dither} para corregir la resolución del modulador, rivaliza con
+el MPC, que necesita tres sensores, un filtro de Kalman de siete estados y un cálculo
+de objetivos. Sin el \textit{dither} el controlador PI cae en un ciclo tope, y su
+estabilidad depende de que las pérdidas del circuito amortigüen la resonancia, algo que este
+no controla.
+
+Quedaron pendientes el escalón de $V_{in}$ contra el PI con \textit{dither}, una
+prueba directa de amortiguamiento (respuesta libre tras un pulso de ciclo de trabajo),
+la operación en un rango de $V_{in}$ y carga, y la validación de $\hat v_{C1}$ contra
+una medición.
+
+\subsection{Trabajo futuro}
+
+\begin{itemize}
+  \item Rechazar en el filtro de Kalman los picos de conmutación de $v_o$, que son la
+        principal fuente de ruido en el ciclo de trabajo del MPC.
+  \item Acelerar la estimación de la corriente de carga para reducir la caída ante
+        escalones de carga, cuidando el $M_s$.
+  \item Rediseñar el filtro y el controlador sobre la planta identificada.
+  \item Incluir restricciones en la optimización, por ejemplo un límite de $i_{L1}$
+        durante el arranque.
+  \item Completar las pruebas pendientes y el PI en cascada como referencia adicional.
+  \item Repetir los experimentos en un convertidor mucho más eficiente, donde el
+        circuito amortigua menos la resonancia y la diferencia entre el PI y el MPC
+        debería hacerse evidente.
+\end{itemize}
+
+\subsection{Conclusiones}
+
+Se diseñó, construyó y controló un convertidor SEPIC de 10~W con un controlador
+predictivo de conjunto continuo, un filtro de Kalman y una capa libre de
+\textit{offset}, ejecutados en un DSP a 100~kHz en cerca de 6~$\mu$s por período. El
+controlador estima la tensión del condensador de acoplamiento y las perturbaciones sin
+medirlas, y regula la salida sin error en régimen permanente.
+
+En el prototipo el MPC activa el convertidor unas ocho veces más rápido que el PI, no
+se ve afectado por la resolución del modulador y rechaza los escalones de $V_{in}$ sin
+cambio apreciable en la salida. Sin embargo, un PI con \textit{dither}, mucho más simple,
+lo iguala en régimen permanente y ante escalones de carga, ya que las pérdidas del
+prototipo amortiguan la resonancia por sí solas y ocultan la principal ventaja del MPC.
+El análisis con el modelo ajustado muestra que esta ventaja crece a medida que el
+convertidor es más eficiente, que es justamente el caso de los convertidores de alta
+densidad de potencia que motivaron este proyecto.

@@ -1,0 +1,187 @@
+\section{Implementación}\label{sec:implementacion}
+
+\subsection{Prototipo}
+Con todos los componentes seleccionados la PCB fue diseñada tal que contenga todos los componentes simulados en LTspice y que permita fácil acceso a mediciones (Figura~\ref{fig:pcb_diseno}).
+
+\begin{figure}[hbt]
+  \centering
+  \begin{subfigure}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figuras/pcb.png}
+    \caption{Capa inferior (B.Cu) en KiCad.}
+    \label{fig:PCB}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figuras/pcb_3d.png}
+    \caption{Vista 3D.}
+    \label{fig:PCB_3d}
+  \end{subfigure}
+  \caption{Diseño de la placa de circuito impreso del convertidor SEPIC.}
+  \label{fig:pcb_diseno}
+\end{figure}
+
+La Figura~\ref{fig:banco} muestra el banco de pruebas. La placa del convertidor se
+conecta a la tarjeta LAUNCHXL-F28379D, que genera la señal de compuerta y mide las
+señales, a una fuente de tensión continua de 12~V y a un reóstato como carga. Las
+formas de onda se registran con un osciloscopio y un multímetro.
+
+\begin{figure}[htb]
+  \centering
+  \includegraphics[width=0.42\textwidth]{figuras/sepic_test_bench.jpeg}
+  \caption{Banco de pruebas, con la fuente, el osciloscopio, el multímetro, el reóstato
+  de carga, el prototipo en su caja y la tarjeta LAUNCHXL-F28379D.}
+  \label{fig:banco}
+\end{figure}
+
+\subsection{Formas de onda en lazo abierto}\label{sec:lazo_abierto_medido}
+
+Antes de cerrar el lazo se verificó el prototipo en lazo abierto, con el ciclo de
+trabajo fijo en el punto de operación ($V_{in} = 12$~V, carga de 40~$\Omega$), y se
+compararon las formas de onda con el diseño de la Sección~\ref{sec:modelacion}
+(Tabla~\ref{tab:sim_lazo_abierto}).
+
+\begin{figure}[htb]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \centering
+    \includegraphics[trim={0 58 128 0},clip,width=\textwidth]{figuras/vo_ripple_scope.png}
+    \caption{Tensión de salida $v_o$ (200~mV/div).}
+    \label{fig:vo_scope}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \centering
+    \includegraphics[trim={0 58 128 0},clip,width=\textwidth]{figuras/vc1_scope.png}
+    \caption{Tensión $v_{C1}$ (1~V/div), cursores en el máximo (12,4~V) y el mínimo (11,3~V) de la rampa.}
+    \label{fig:vc1_scope}
+  \end{subfigure}
+
+  \vspace{1ex}
+  \begin{subfigure}[b]{0.49\textwidth}
+    \centering
+    \includegraphics[trim={0 58 128 0},clip,width=\textwidth]{figuras/corrientes_scope.png}
+    \caption{Salidas de los sensores de corriente, CH1 (amarillo) $i_{L1}$, CH2 (azul) $i_{L2}$ con polaridad invertida (200~mA/div).}
+    \label{fig:corrientes_scope}
+  \end{subfigure}
+  \caption{Formas de onda medidas en lazo abierto en el punto de operación ($V_{in} = 12$~V, 40~$\Omega$, 10~$\mu$s/div).}
+  \label{fig:scope_lazo_abierto}
+\end{figure}
+% TODO: verificar que CH1 = i_L1 y CH2 = i_L2 en la captura de corrientes.
+
+La Figura~\ref{fig:vo_scope} muestra la tensión de salida, esta muestra un valor medio de 20,0~V, lo cual concuerda con lo diseñado.
+El rizado presenta la forma esperada, sin embargo, el valor \textit{peak to peak} medido por el osciloscopio es de unos
+400~mV, el doble de lo especificado (1\,\%), esto se debe a que la medición incluye los
+picos de conmutación que aparecen en cada flanco del interruptor, la componente
+triangular es menor, del orden de los 0,27~V obtenidos en LTspice al incluir la ESR de
+los condensadores.
+
+La Figura~\ref{fig:corrientes_scope} muestra las salidas de los dos sensores INA240
+(1~V/A, 1,65~V para 0~A, 200~mA/div). Ambas corrientes son triangulares, la señal de
+$i_{L2}$ aparece invertida porque su resistencia \textit{shunt} está conectada con la
+polaridad opuesta, lo que se corrige en el firmware. El valor medio del canal de
+$i_{L1}$, 2,46~V, corresponde a 0,81~A, cercano a los 0,833~A del diseño ideal, sin
+embargo, al compararlo con la corriente entregada por la fuente, este sensor lee entre
+un 10 y un 15\,\% por debajo, por lo que la corriente real es mayor, en concordancia
+con las pérdidas del prototipo. Si se mide el rizado \textit{peak to peak} este es cercano al
+50\,\%, pero al considerar la pendiente de la gráfica, se obtiene un valor cercano al
+30\,\% dado por diseño. Cabe destacar que por temas de recursos se utilizaron inductores de 320~$\mu$H y 460~$\mu$H, en vez de los considerados en primera instancia.
+
+
+La Figura~\ref{fig:vc1_scope} muestra la tensión del condensador de acoplamiento, con un
+valor medio de 11,9~V, este coincide con $V_{C1} \approx V_{in}$. El rizado medido con los
+cursores entre el máximo y el mínimo de la rampa es de 1,16~V, casi el doble de los
+0,6~V de diseño (5\,\%) y mayor que los 0,82~V de LTspice. Este rizado no afecta a la tensión de salida, pero sí indica que el
+valor de $C_1$ del modelo es incierto. Además, este valor de voltaje es flotante, al medir ambos terminales diferencialmente, estos caen a voltajes negativos, lo cual complica su medición a través del ADC
+y refuerza la decisión de estimar las
+perturbaciones del modelo (Sección~\ref{sec:necesidad_estimador}).
+
+\subsection{Adquisición de señales}\label{sec:adquisicion}
+
+La modulación y la medición se realizan en la tarjeta LAUNCHXL-F28379D, cuyo
+procesador C28x opera a 200~MHz con unidad de punto flotante. El
+\textit{firmware} se desarrolló en Code Composer Studio con la biblioteca
+\textit{driverlib} de Texas Instruments.
+
+\subsubsection{Modulador y muestreo}
+
+El módulo ePWM1 genera la señal de compuerta con un contador ascendente-descendente
+de período $\text{TBPRD} = 500$, lo que entrega 100~kHz. La salida permanece en alto
+mientras el contador es menor que el registro de comparación CMPA, de modo que
+$d = \text{CMPA}/\text{TBPRD}$ y el pulso de conducción queda centrado en el mínimo del
+contador. La resolución del ciclo de trabajo es por lo tanto de 500 pasos (0,2\,\%).
+
+El mismo módulo dispara la conversión analógico-digital cuando el contador alcanza su
+máximo, es decir, en el centro del intervalo de apagado. Este instante tiene dos
+ventajas. Primero, está lo más lejos posible de ambos flancos de conmutación, donde se
+concentran los picos de tensión y los transitorios de los sensores observados en la
+Sección~\ref{sec:lazo_abierto_medido}. Segundo, las corrientes y tensiones varían
+linealmente durante el intervalo de apagado, por lo que su valor en el punto medio es
+igual a su promedio en el período, que es la variable que describe el modelo
+promediado. Las tres señales se convierten simultáneamente en tres canales de los
+conversores de 12~bits del DSP, con una referencia de 3,0~V
+(0,73~mV por cuenta) y un tiempo de muestreo de 250~ns. Al terminar la conversión se
+ejecuta una interrupción, una vez por período de conmutación, en la que se procesan las
+mediciones.
+
+\subsubsection{Acondicionamiento}
+
+La Tabla~\ref{tab:adquisicion} resume el escalamiento de cada canal. 
+
+\begin{table}[ht]
+\centering
+\caption{Escalamiento de los canales de medición.}
+\label{tab:adquisicion}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Señal & Sensor & Escala & Rango & Resolución \\
+\midrule
+$i_{L1}$ & \textit{Shunt} 50~m$\Omega$ + INA240 & 1~V/A, 1,65~V en 0~A & $-1{,}65$ a $1{,}35$~A & 0,73~mA \\
+$i_{L2}$ & \textit{Shunt} 50~m$\Omega$ + INA240 & $-1$~V/A, 1,65~V en 0~A & $-1{,}35$ a $1{,}65$~A & 0,73~mA \\
+$v_o$    & Divisor resistivo & 1/11,2 & 0 a 33,7~V & 8,2~mV \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Captura de datos}
+
+Para caracterizar el prototipo, el \textit{firmware} almacena en memoria 2\,000
+muestras consecutivas de cada canal (20~ms a 100~kHz) y las envía por puerto serie a
+115\,200~baudios a un \textit{script} en Python, que las guarda en formato
+\texttt{.mat} y \texttt{.csv} para su análisis en MATLAB. Estas capturas se utilizaron
+para medir el ruido de los sensores (Sección~\ref{sec:ruido}) y, más adelante, para
+registrar todos los ensayos en lazo cerrado.
+
+\subsection{Ruido de medición}\label{sec:ruido}
+
+Con el convertidor operando en lazo abierto en el punto de operación, se capturaron
+2\,000 muestras consecutivas de cada señal a 100~kHz. El ruido de cada canal se
+caracterizó con un estimador robusto de la desviación estándar
+($\sigma = 1{,}4826\cdot$ mediana de las desviaciones absolutas), que no considera los
+picos de conmutación presentes en $v_o$ (Tabla~\ref{tab:ruido}). Los espectros de las
+tres señales son planos, es decir, el ruido es aproximadamente blanco.
+
+\begin{table}[ht]
+\centering
+\caption{Ruido de medición obtenido del prototipo.}
+\label{tab:ruido}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Señal & $\sigma$ robusta & Picos ($> 5\sigma$) \\
+\midrule
+$i_{L1}$ & 4,34~mA & 0 \\
+$i_{L2}$ & 2,17~mA & 2 \\
+$v_o$    & 36,6~mV & 40 (2\,\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection{Necesidad de un estimador de estado}\label{sec:necesidad_estimador}
+
+La estrategia propuesta requiere realimentar las cuatro variables de estado del convertidor, pero, cómo se comentó
+en al comentar la forma de onda del voltaje del capacitor de acople, la medición de este es compleja y puede
+dañar el conversor análogo digital del DSP utilizado. Es por esto que se propone el uso de un observador de estados
+para estimar el valor de este voltaje, esto se hace a través de un Filtro de Kalman, el cual 
+realimentará los cuatro estados estimados al controlador.

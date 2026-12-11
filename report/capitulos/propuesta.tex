@@ -1,0 +1,62 @@
+\section{Diseño de la solución}\label{sec:diseno}
+
+Una vez revisadas las soluciones existentes para el control de convertidores de cuarto orden, se propone un controlador predictivo basado en modelo de conjunto de control continuo (CCS-MPC) con realimentación de estado completo, aplicado a un convertidor SEPIC e implementado sobre un DSP TMS320F28379D. La propuesta busca amortiguar activamente la dinámica interna del convertidor, incorporar de forma explícita las restricciones físicas del sistema y mantener su desempeño ante variaciones del punto de operación.
+
+\textbf{Objetivos específicos:}
+\begin{itemize}
+  \item Diseñar la etapa de potencia del convertidor SEPIC y construir el prototipo.
+  \item Obtener un modelo promediado del convertidor, ideal y con elementos parásitos, discretizado y apto para predicción.
+  \item Diseñar e implementar en simulación el CCS-MPC y controladores de referencia (PI de tensión y PI en cascada).
+  \item Evaluar en simulación el amortiguamiento de los estados internos, el cumplimiento de restricciones y el desempeño en distintos puntos de operación.
+  \item Implementar el CCS-MPC en el DSP TMS320F28379D y validarlo experimentalmente frente a los controladores de referencia.
+  \item Analizar la robustez del controlador frente a la deriva de los parámetros parásitos.
+  \item Verificar en simulación la aplicabilidad del método al convertidor Ćuk.
+\end{itemize}
+
+\subsection{Especificaciones}
+La Tabla~\ref{tab:espec} resume el punto de operación.
+
+\begin{table}[ht]
+\centering
+\caption{Especificaciones y punto de operación del convertidor.}\label{tab:espec}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Parámetro & Valor \\
+\midrule
+Potencia & 10~W \\
+Tensión de entrada / salida & 12~V $\rightarrow$ 20~V \\
+Razón de trabajo nominal $D$ & 0,625 \\
+Frecuencia de conmutación $f_s$ & 100~kHz \\
+Carga $R$ & 40~$\Omega$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Alcance}
+
+Entre los convertidores de cuarto orden de un interruptor, se selecciona el
+SEPIC para la implementación por tres razones. En primer lugar, es la única de
+las tres topologías que combina salida no invertida, corriente de entrada
+continua e interruptor referido a tierra. El convertidor Ćuk invierte la
+polaridad de salida, mientras que el Zeta requiere un MOSFET de canal P o un
+circuito de disparo de lado alto \cite{ti_slvafj6}. Esto permite emplear un
+circuito de disparo de lado bajo y medir la tensión de salida directamente con
+los conversores anólogo-digital del DSP, que operan en un rango positivo;
+con un convertidor Ćuk, la tensión de salida negativa requeriría una etapa
+adicional de acondicionamiento sobre uno de los estados que utiliza el
+controlador.
+
+En segundo lugar, el SEPIC es una topología ampliamente utilizada en
+aplicaciones de corrección de factor de potencia, alimentación de LED y
+sistemas fotovoltaicos, y concentra la mayor parte de
+los trabajos de control predictivo revisados en el Capítulo~\ref{sec:estado_arte},
+lo que permite comparar los resultados con la literatura.
+
+Por último, el SEPIC presenta el conjunto completo de dificultades descritas en
+la Sección~\ref{sec:problema}: un cero en el semiplano derecho, ceros
+adicionales que pueden desplazarse al semiplano derecho y una resonancia
+interna. El convertidor Zeta, en cambio, no posee cero en el semiplano derecho
+\cite{ti_slvafj6}, por lo que constituye un caso de control menos exigente.
+
+El SEPIC recibe el tratamiento completo, incluido el hardware. Los convertidores cuk y, eventualmente, Zeta
+se abordan en forma más acotada como verificación de generalidad.

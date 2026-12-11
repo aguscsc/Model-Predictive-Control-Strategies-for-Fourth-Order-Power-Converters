@@ -1,0 +1,101 @@
+\section{Resultados}\label{sec:resultados}
+
+Todos los ensayos se hicieron en el prototipo con $V_{in} = 12$~V y $v_o = 20$~V,
+usando el mismo \textit{firmware} y la misma calibración de los sensores de corriente
+para los tres controladores comparados, el MPC, el PI sin \textit{dither} y el PI con
+\textit{dither}.
+
+\subsection{Comparación en lazo cerrado}
+
+Se realizaron tres ensayos, la activación del controlador desde lazo abierto con
+$v_o \approx 17$~V, el régimen permanente en 40~$\Omega$ y un escalón de carga de 50 a
+40~$\Omega$ (Figura~\ref{fig:board_comparacion} y Tabla~\ref{tab:board_comparacion}).
+
+\begin{figure}[htb]
+  \centering
+  \includegraphics[width=\textwidth]{figuras/05_board_mpc_vs_pi_vs_pidither.png}
+  \caption{MPC, PI y PI con \textit{dither} en el prototipo. De izquierda a derecha,
+  activación desde 17~V, régimen permanente y escalón de carga de 50 a 40~$\Omega$.}
+  \label{fig:board_comparacion}
+\end{figure}
+
+\begin{table}[htb]
+\centering
+\caption{Resultados en el prototipo.}
+\label{tab:board_comparacion}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & MPC & PI & PI + \textit{dither} \\
+\midrule
+Activación 17 $\to$ 19,8~V               & 0,52~ms & 4,3~ms & 4,6~ms \\
+Pico de $i_{L1}$ en la activación        & 1,00~A  & 0,87~A & 0,86~A \\
+Desviación estándar de $v_o$             & 29~mV   & 136~mV & 13,5~mV \\
+Componente de 900~Hz en $v_o$            & 16~mV   & 195~mV & 9~mV \\
+Caída de $v_o$ (escalón de carga)        & $-0{,}45$ a $-0{,}55$~V & $-0{,}20$~V & $-0{,}24$~V \\
+Recuperación a $\pm 50$~mV               & 1,5 a 1,7~ms & 1,2~ms & 2,0~ms \\
+Error en régimen permanente              & 0 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El MPC lleva la salida a la referencia unas ocho veces más rápido que el PI y sin
+sobrepaso, a costa de un pico de corriente mayor. Los tres controladores terminan sin
+error en régimen permanente. En el caso del MPC esto valida la capa libre de
+\textit{offset} en hardware, tras el escalón de carga la perturbación de carga estimada
+cambia en $+0{,}129$~A, mientras que el aumento medido de $i_{L2}$ es de $+0{,}134$~A,
+todo esto sin medir $v_{C1}$.
+
+En régimen permanente el PI sin \textit{dither} oscila a unos 900~Hz. No es una
+inestabilidad, sino un ciclo límite producido por la resolución del modulador, ya que el
+ciclo de trabajo necesario cae entre dos de los 500 niveles disponibles y el PI salta
+entre ambos, excitando la resonancia del convertidor. El modelo lineal con el
+cuantizador reproduce esta oscilación y el \textit{dither} la elimina, bajando la
+desviación de $v_o$ de 136 a 13,5~mV. El MPC no presenta este problema porque su
+realimentación de corrientes amortigua la resonancia.
+
+Ante el escalón de carga, sin embargo, el PI con \textit{dither} es igual o mejor que el
+MPC. La caída mayor del MPC tiene una causa conocida, al aumentar la carga su
+realimentación de corrientes empuja primero el ciclo de trabajo en la dirección
+equivocada, hasta que la estimación de la corriente de carga converge, cerca de 1~ms
+después.
+
+Finalmente, ante un escalón de $V_{in}$ de 12 a 14~V medido con osciloscopio
+(Figura~\ref{fig:scope_vin}), con el MPC no se aprecia cambio en $v_o$, mientras que con
+el PI la salida sube unos 0,5~V y tarda cerca de 150~ms en recuperarse. Cabe destacar
+que este ensayo se hizo con el PI sin \textit{dither}.
+
+\begin{figure}[htb]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figuras/10_scope_mpc_vin_step.png}
+    \caption{MPC.}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figuras/11_scope_pi_vin_step.png}
+    \caption{PI sin \textit{dither}.}
+  \end{subfigure}
+  \caption{Escalón de $V_{in}$ de 12 a 14~V. CH1 $v_o$ (200~mV/div), CH2 $V_{in}$ (5~V/div).}
+  \label{fig:scope_vin}
+\end{figure}
+
+\subsection{Modelo versus prototipo}
+
+Para entender por qué el PI rinde mejor en el prototipo que en simulación, se ajustaron
+las resistencias parásitas del modelo a un escalón de ciclo de trabajo en lazo abierto.
+El modelo de diseño acierta el punto de operación (ciclo de trabajo dentro de un
+0,5\,\%), las inductancias y la resonancia (930 frente a cerca de 900~Hz), y reproduce
+la activación del MPC (0,59 frente a 0,53~ms). Su error principal es el amortiguamiento,
+la resistencia parásita del prototipo es unas 6,3 veces la de diseño y la ganancia DC
+un 17\,\% menor. Esto concuerda con la eficiencia medida de cerca de 80\,\%, de los
+aproximadamente 2,4~W perdidos unos 1,4~W son resistivos y 0,35~W corresponden al diodo.
+
+Al simular ambos controladores, tal como fueron diseñados, sobre la planta con los
+parásitos del prototipo, el $M_s$ del PI baja de 1,52 a 1,16 y el amortiguamiento de su modo LC sube de 0,02 a 0,12,
+mientras que el MPC prácticamente no cambia ($M_s$ de 1,36 a 1,35, $\zeta$ de 0,45 a
+0,39). Es decir, el PI no amortigua la resonancia por sí mismo sino que depende de las
+pérdidas del circuito, y se degrada a medida que el convertidor es más eficiente,
+mientras que el MPC se mantiene. En este prototipo, con pérdidas altas, esta ventaja del
+MPC queda en gran parte oculta.

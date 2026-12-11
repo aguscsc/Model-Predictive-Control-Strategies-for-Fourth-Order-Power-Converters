@@ -1,0 +1,736 @@
+\section{Control}\label{sec:control}
+
+Este capítulo describe el diseño de los algoritmos de control utilizados, junto con la 
+integración del filtro de kalman para obtener mediciones no accesibles en la aplicación real.
+
+% ---------------------------------------------------------------------
+\subsection{Modelo de control}\label{sec:modelo_control}
+
+\subsubsection{Modelo promediado con elementos parásitos}
+
+Para el control se utiliza el vector de estado
+$\mathbf{x} = [\,i_{L1},\ i_{L2},\ v_{C1},\ v_{C2}\,]^T$, con las entradas constantes
+$\mathbf{u} = [\,V_{in},\ V_f\,]^T$, incorporando los elementos parásitos de la
+Tabla~\ref{tab:parasitos} y los valores de los componentes medidos con un medidor
+LCR ($L_1 = 320~\mu$H, $L_2 = 460~\mu$H, $C_1 = 4{,}7~\mu$F, $C_2 = 20~\mu$F).
+
+\begin{table}[ht]
+\centering
+\caption{Elementos parásitos incluidos en el modelo de control.}
+\label{tab:parasitos}
+\begin{tabular}{@{}llr@{}}
+\toprule
+Elemento & Descripción & Valor \\
+\midrule
+$r_{L1}$, $r_{L2}$       & Resistencia de los devanados        & 0,08~$\Omega$ / 0,35~$\Omega$ \\
+$R_{sh1}$, $R_{sh2}$     & Resistencias \textit{shunt}         & 0,05~$\Omega$ \\
+$r_{C1}$, $r_{C2}$       & ESR de los condensadores            & 0,01~$\Omega$ \\
+$R_{ds,on}$              & Resistencia de conducción del MOSFET & 17,5~m$\Omega$ \\
+$V_f$, $R_d$             & Umbral y resistencia del diodo      & 0,7~V / 0,03~$\Omega$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Cada intervalo de conmutación sigue siendo lineal,
+$\dot{\mathbf{x}} = \mathbf{A}_i\mathbf{x} + \mathbf{B}_i\mathbf{u}$ y
+$v_o = \mathbf{C}_i\mathbf{x}$ ($i = 1$ con el interruptor cerrado e $i = 2$ abierto), y
+el modelo promediado es
+\begin{equation}
+\dot{\mathbf{x}} = \mathbf{A}(d)\,\mathbf{x} + \mathbf{B}(d)\,\mathbf{u}, \qquad
+v_o = \mathbf{C}(d)\,\mathbf{x},
+\label{eq:promediado_parasitos}
+\end{equation}
+con $\mathbf{A}(d) = d\mathbf{A}_1 + (1-d)\mathbf{A}_2$ e igual ponderación para
+$\mathbf{B}$ y $\mathbf{C}$. La matriz de salida depende de $d$ porque, durante el
+intervalo de apagado, la corriente del diodo circula por la ESR de $C_2$ y eleva
+$v_o$.
+
+En régimen permanente $\dot{\mathbf{x}} = 0$, de modo que
+$\mathbf{x}_{ss}(d) = -\mathbf{A}(d)^{-1}\mathbf{B}(d)\,\mathbf{u}$. El ciclo de
+trabajo nominal $D$ se obtiene resolviendo numéricamente
+$\mathbf{C}(d)\,\mathbf{x}_{ss}(d) = 20$~V, lo que entrega
+\begin{equation}
+D = 0{,}6386, \qquad
+\mathbf{X} = [\,0{,}884~\text{A},\ 0{,}500~\text{A},\ 12{,}085~\text{V},\ 20{,}000~\text{V}\,]^T .
+\label{eq:punto_operacion}
+\end{equation}
+El valor ideal $D = 0{,}625$ no se utiliza porque los elementos parásitos consumen
+parte de la tensión. La ganancia $v_o(d)$ del modelo no ideal alcanza su máximo en
+$d \approx 0{,}874$, por sobre ese valor la relación entre el ciclo de trabajo y la
+tensión de salida se invierte (Sección~\ref{sec:problema}).
+
+\subsubsection{Linealización y discretización}
+
+Linealizando \eqref{eq:promediado_parasitos} en torno a $(\mathbf{X}, D)$ se obtiene
+\begin{equation}
+\delta\dot{\mathbf{x}} = \mathbf{A}\,\delta\mathbf{x} + \mathbf{B}_d\,\delta d
+  + \mathbf{B}_v\,\delta V_{in}, \qquad
+\delta\mathbf{y} = \mathbf{C}_y\,\delta\mathbf{x} + \mathbf{D}_d\,\delta d,
+\label{eq:lineal_control}
+\end{equation}
+donde
+\begin{equation}
+\mathbf{A} = D\mathbf{A}_1 + (1-D)\mathbf{A}_2, \qquad
+\mathbf{B}_d = (\mathbf{A}_1 - \mathbf{A}_2)\,\mathbf{X} + (\mathbf{B}_1 - \mathbf{B}_2)\,\mathbf{u}, \qquad
+\mathbf{B}_v = [\,1/L_1,\ 0,\ 0,\ 0\,]^T .
+\end{equation}
+$\mathbf{B}_d$ es la diferencia entre ambos circuitos evaluada en el punto de
+operación, ya que aumentar el ciclo de trabajo equivale a permanecer más tiempo en el
+circuito~1 y menos en el~2. $\mathbf{B}_v$ no depende de $D$ porque $V_{in}$ está
+en serie con $L_1$ en ambos intervalos.
+
+Las mediciones disponibles son $\mathbf{y} = [\,i_{L1},\ i_{L2},\ v_o\,]^T$. La
+tensión del condensador de acoplamiento \textbf{no se mide}, por las razones expuestas en
+la Sección~\ref{sec:necesidad_estimador}. La columna de $v_{C1}$ en $\mathbf{C}_y$ es nula, pero el
+modelo mantiene los cuatro estados, ya que $v_{C1}$ sigue actuando sobre ambas
+corrientes a través de $\mathbf{A}$. El término $\mathbf{D}_d$ representa el efecto
+instantáneo de la ESR de $C_2$ sobre $v_o$ y es despreciable con condensadores
+cerámicos.
+
+Los valores propios de $\mathbf{A}$ son dos pares complejos, el modo resonante de la
+red $L_1$--$C_1$--$L_2$ en 2,64~kHz con $\zeta = 0{,}023$, y el modo de salida en
+0,94~kHz con $\zeta = 0{,}16$. Con elementos parásitos el modo interno deja de estar
+sobre el eje imaginario (Tabla~\ref{tab:polos}), pero su amortiguamiento sigue
+siendo muy bajo.
+
+El controlador y el estimador se ejecutan una vez por período de conmutación, con
+el ciclo de trabajo constante durante el período. Por esto el modelo se discretiza
+con retención de orden cero (ZOH) a $T_s = 10~\mu$s:
+\begin{equation}
+\delta\mathbf{x}_{k+1} = \mathbf{A}_d\,\delta\mathbf{x}_k + \mathbf{B}_{dd}\,\delta d_k
+  + \mathbf{B}_{vd}\,\delta V_{in,k}, \qquad
+\mathbf{A}_d = e^{\mathbf{A}T_s}, \quad
+[\,\mathbf{B}_{dd}\ \ \mathbf{B}_{vd}\,] = \int_0^{T_s} e^{\mathbf{A}\tau}\,d\tau\;[\,\mathbf{B}_d\ \ \mathbf{B}_v\,].
+\label{eq:modelo_discreto}
+\end{equation}
+Los polos discretos tienen $|z| = 0{,}996$ y $0{,}990$. La planta en lazo abierto es
+estable, pero el modo interno está muy cerca del círculo unitario.
+
+\subsubsection{Controlabilidad y observabilidad}
+
+La matriz de controlabilidad
+$\mathcal{C} = [\,\mathbf{B}_{dd}\ \ \mathbf{A}_d\mathbf{B}_{dd}\ \ \mathbf{A}_d^2\mathbf{B}_{dd}\ \ \mathbf{A}_d^3\mathbf{B}_{dd}\,]$
+tiene rango completo, por lo que el ciclo de trabajo puede llevar los cuatro estados
+a cualquier valor. Para la observabilidad, el rango indica solo si un estado puede
+reconstruirse con datos sin ruido, los valores singulares de la matriz de
+observabilidad $\mathcal{O}$ indican qué tan bien. La Tabla~\ref{tab:observabilidad}
+compara dos conjuntos de sensores.
+
+\begin{table}[ht]
+\centering
+\caption{Observabilidad del modelo discreto según los sensores utilizados.}
+\label{tab:observabilidad}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Sensores & Rango de $\mathcal{O}$ & Valores singulares de $\mathcal{O}$ \\
+\midrule
+$i_{L1}$, $i_{L2}$, $v_o$ & 4/4 & 2,39\enspace 1,89\enspace 1,68\enspace 0,041 \\
+Sólo $v_o$                & 4/4 & 2,10\enspace 0,53\enspace $1{,}7\times10^{-3}$\enspace $4{,}4\times10^{-5}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Con solo la tensión de salida el sistema es observable en teoría, pero los dos
+valores singulares menores son del orden de $10^{-3}$ y $10^{-5}$, ya que el modo
+resonante queda casi cancelado en $v_o$ por un par de ceros, como se demostró para
+el modelo ideal en la Sección~\ref{sec:modelacion}. Al agregar las dos corrientes,
+el menor valor singular aumenta casi mil veces, ya que $v_{C1}$ aparece
+directamente en las ecuaciones de ambos inductores. Por esta razón se miden las dos
+corrientes y se estima $v_{C1}$.
+
+% ---------------------------------------------------------------------
+\subsection{Estimación de estado sin sensor de $v_{C1}$}\label{sec:kalman}
+
+\subsubsection{Modelo de perturbaciones}
+
+El estimador, además de reconstruir $v_{C1}$, debe absorber las diferencias entre
+el modelo y la planta (cambios de carga, errores en los parásitos, variaciones de
+$V_{in}$, que no se mide). Para ello se adopta la formulación libre de
+\textit{offset} \cite{pannocchia2003offset, maeder2009offset}, en la que los errores se
+modelan como perturbaciones constantes $\mathbf{w}$ que entran en las ecuaciones
+de estado donde actuaría un error físico,
+\begin{equation}
+\delta\dot{\mathbf{x}} = \mathbf{A}\,\delta\mathbf{x} + \mathbf{B}_d\,\delta d
+  + \mathbf{B}_v\,\delta V_{in} + \mathbf{B}_w\,\mathbf{w}, \qquad
+\mathbf{w} = \begin{bmatrix} v_{L1} \\ i_{C1} \\ i_{carga} \end{bmatrix}, \qquad
+\mathbf{B}_w =
+\begin{bmatrix}
+1/L_1 & 0 & 0 \\ 0 & 0 & 0 \\ 0 & 1/C_1 & 0 \\ 0 & 0 & -1/C_2
+\end{bmatrix}.
+\label{eq:bw}
+\end{equation}
+$v_{L1}$ es una tensión desconocida en la malla de $L_1$, que agrupa los errores en
+$V_{in}$, en $r_{L1}$ y en las caídas del interruptor, $i_{C1}$ es una corriente
+desconocida hacia el condensador de acoplamiento, e $i_{carga}$ es una corriente
+adicional extraída del nodo de salida, que corresponde exactamente a un escalón de
+carga. La elección de dónde entra cada perturbación es importante, ya que sin sensor de
+$v_{C1}$, cualquier error que el filtro no atribuya al lugar correcto termina como un
+sesgo en $\hat v_{C1}$.
+
+Al modelar las perturbaciones como constantes ($\dot{\mathbf{w}} = 0$), éstas pasan a
+ser estados de un modelo aumentado $\mathbf{z} = [\,\delta\mathbf{x}^T\ \ \mathbf{w}^T\,]^T$:
+\begin{equation}
+\dot{\mathbf{z}} =
+\begin{bmatrix} \mathbf{A} & \mathbf{B}_w \\ \mathbf{0} & \mathbf{0} \end{bmatrix}\mathbf{z}
++ \begin{bmatrix} \mathbf{B}_d \\ \mathbf{0} \end{bmatrix}\delta d
++ \begin{bmatrix} \mathbf{B}_v \\ \mathbf{0} \end{bmatrix}\delta V_{in},
+\qquad
+\delta\mathbf{y} = [\,\mathbf{C}_y\ \ \mathbf{0}\,]\,\mathbf{z} + \mathbf{D}_d\,\delta d .
+\label{eq:modelo_aumentado}
+\end{equation}
+Al discretizar este modelo con ZOH, la exponencial de la matriz triangular por
+bloques entrega
+\begin{equation}
+\mathbf{A}_{da} = e^{\mathbf{A}_{ac}T_s} =
+\begin{bmatrix} \mathbf{A}_d & \mathbf{B}_{wd} \\ \mathbf{0} & \mathbf{I} \end{bmatrix},
+\end{equation}
+es decir, $\mathbf{w}_{k+1} = \mathbf{w}_k$, y la matriz discreta $\mathbf{B}_{wd}$
+se obtiene del bloque superior derecho. El modelo aumentado tiene siete estados y
+solo lo usa el filtro, el controlador mantiene el modelo de cuatro estados, ya que
+las perturbaciones no se pueden controlar, solo compensar.
+
+El filtro puede estimar $\mathbf{w}$ solo si cada perturbación deja una huella
+distinta en las mediciones. La condición de detectabilidad
+\cite{pannocchia2003offset}
+\begin{equation}
+\operatorname{rank}
+\begin{bmatrix} \mathbf{I} - \mathbf{A}_d & -\mathbf{B}_{wd} \\ \mathbf{C}_y & \mathbf{0} \end{bmatrix}
+= n_x + n_w = 7
+\end{equation}
+se cumple. Una consecuencia es que no pueden estimarse más perturbaciones que
+mediciones ($n_w \le n_y = 3$).
+
+\subsubsection{Filtro de Kalman}
+
+Se utiliza un filtro de Kalman de régimen permanente en forma predictora:
+\begin{equation}
+\hat{\mathbf{z}}_{k+1} = \mathbf{A}_{da}\,\hat{\mathbf{z}}_k + \mathbf{B}_{dda}\,\delta d_k
+  + \mathbf{K}\big(\delta\mathbf{y}_k - \mathbf{C}_{da}\,\hat{\mathbf{z}}_k - \mathbf{D}_d\,\delta d_k\big),
+\label{eq:kalman}
+\end{equation}
+donde el término entre paréntesis es la innovación, es decir, la diferencia entre lo medido y
+lo que el modelo esperaba medir. La forma predictora entrega directamente
+$\hat{\mathbf{z}}_{k+1|k}$, que es lo que necesita un controlador que calcula en el
+período $k$ el ciclo de trabajo que se aplicará en el período $k+1$. La ganancia es
+\begin{equation}
+\mathbf{K} = \mathbf{A}_{da}\mathbf{P}\mathbf{C}_{da}^T
+  \big(\mathbf{C}_{da}\mathbf{P}\mathbf{C}_{da}^T + \mathbf{R}_n\big)^{-1},
+\end{equation}
+donde $\mathbf{P}$ es la covarianza del error de predicción, solución de la ecuación
+algebraica discreta de Riccati del estimador. Como el modelo y los niveles de ruido
+son constantes, $\mathbf{P}$ y $\mathbf{K}$ se calculan una vez, fuera de línea, en
+línea el filtro se reduce a multiplicaciones y sumas.
+
+Separando $\mathbf{K} = [\,\mathbf{K}_x^T\ \ \mathbf{K}_w^T\,]^T$, la parte de perturbaciones
+del filtro es
+\begin{equation}
+\hat{\mathbf{w}}_{k+1} = \hat{\mathbf{w}}_k + \mathbf{K}_w\,\mathbf{e}_k ,
+\end{equation}
+un integrador discreto de la innovación $\mathbf{e}_k$, por lo que $\hat{\mathbf{w}}$ sigue
+cambiando mientras el modelo no explique las mediciones. Es aquí, en el estimador y
+no en el controlador, donde reside la acción integral del esquema libre de
+\textit{offset}.
+
+\subsubsection{Sintonía}
+
+La covarianza del ruido de medición $\mathbf{R}_n$ se construye con las
+desviaciones estándar medidas en el prototipo (Tabla~\ref{tab:ruido},
+Sección~\ref{sec:ruido}):
+\begin{equation}
+\mathbf{R}_n = \operatorname{diag}\big(4{,}34~\text{mA},\ 2{,}17~\text{mA},\ 36{,}6~\text{mV}\big)^2 .
+\end{equation}
+
+La covarianza del ruido de proceso $\mathbf{Q}_n$ es el parámetro de
+sintonía que fija cuánto se confía en el modelo frente a los sensores. Un primer
+ajuste, elegido observando solo el error de estimación, resultó en un lazo cerrado
+con margen de fase de $9^\circ$ que oscilaba entre los límites del ciclo de trabajo
+en simulación. Por ello $\mathbf{Q}_n$ se sintonizó sobre el lazo completo, como se
+describe en la Sección~\ref{sec:margenes}, resultando en
+\begin{equation}
+\mathbf{Q}_n = \operatorname{diag}\big(3\cdot10^{-4},\ 3\cdot10^{-4},\ 3\cdot10^{-3},\
+3\cdot10^{-3},\ 3\cdot10^{-3},\ 3\cdot10^{-4},\ 3\cdot10^{-4}\big)^2 ,
+\end{equation}
+donde los cuatro primeros términos corresponden a los estados y los tres últimos a
+las perturbaciones. Los polos del estimador,
+$\operatorname{eig}(\mathbf{A}_{da} - \mathbf{K}\mathbf{C}_{da})$, tienen
+$|z| \le 0{,}945$ (constante de tiempo de unas 18 muestras). En una prueba con el
+modelo lineal y ruido de medición igual al medido, el error cuadrático medio de
+$\hat v_{C1}$ es de $9{,}2\times10^{-4}$~V$^2$ (30~mV rms), y un escalón de carga de
+0,17~A no informado al filtro es atribuido a $\hat i_{carga}$, mientras las otras dos
+perturbaciones estimadas permanecen cercanas a cero.
+
+% ---------------------------------------------------------------------
+\subsection{Controlador predictivo}\label{sec:mpc}
+
+\subsubsection{Función de costo}
+
+El controlador trabaja sobre el modelo de desviación \eqref{eq:modelo_discreto}, de
+modo que la referencia es $\delta\mathbf{x} = 0$. En cada período predice $N_p$ pasos
+hacia adelante, optimiza $N_u$ movimientos futuros del ciclo de trabajo, aplica solo
+el primero y repite el cálculo con la nueva estimación (horizonte deslizante). El
+costo es
+\begin{equation}
+J = \sum_{i=1}^{N_p} \delta\mathbf{x}_i^T (\mathbf{Q} + \mathbf{Q}_{damp})\,\delta\mathbf{x}_i
+  + \sum_{i=0}^{N_u-1} R\,\delta d_i^2 ,
+\label{eq:costo_mpc}
+\end{equation}
+con $N_p = N_u = 30$ (300~$\mu$s). Los pesos base se obtienen con la regla de
+Bryson,
+\begin{equation}
+Q_{ii} = \frac{1}{T_i^2}, \qquad R = \frac{1}{T_u^2},
+\label{eq:bryson}
+\end{equation}
+donde $T_i$ es la tolerancia de cada variable. Con estos pesos cada término del costo
+mide el error en unidades de su tolerancia, la tolerancia no es una banda muerta,
+sino la magnitud de error que se considera igualmente mala entre variables. La
+Tabla~\ref{tab:bryson} resume los valores elegidos.
+
+\begin{table}[ht]
+\centering
+\caption{Tolerancias y pesos del controlador predictivo.}
+\label{tab:bryson}
+\begin{tabular}{@{}lllr@{}}
+\toprule
+Término & Tolerancia & Valor absoluto & Peso \\
+\midrule
+$\delta i_{L1}$                    & 10\,\% de $I_{L1}$ & 0,088~A & $1{,}28\times10^{2}$ \\
+$\delta i_{L2}$                    & 10\,\% de $I_{L2}$ & 0,050~A & $4{,}00\times10^{2}$ \\
+$\delta v_{C1}$                    & 30\,\% de $V_{C1}$ & 3,63~V  & $7{,}6\times10^{-2}$ \\
+$\delta v_{C2}$                    & 1\,\% de $V_{C2}$  & 0,20~V  & $2{,}50\times10^{1}$ \\
+$\delta i_{L1} - \delta i_{L2}$ ($\mathbf{Q}_{damp}$) & ---  & 0,01~A  & $1{,}00\times10^{4}$ \\
+\midrule
+$\delta d$                         & ---                & 0,05    & $4{,}00\times10^{2}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La tensión de salida tiene la tolerancia más estricta porque es la variable regulada.
+La tensión $v_{C1}$, en cambio, tiene una tolerancia amplia por tres razones. Es solo
+una estimación, la más ruidosa de las cuatro, por lo que un peso alto convertiría el
+ruido de estimación en ruido del ciclo de trabajo, su valor correcto cambia con
+$V_{in}$ ($V_{C1} \approx V_{in}$ en régimen permanente) y no es necesaria para la
+estabilidad, ya que el modo resonante se observa a través de las corrientes. El peso
+$R$ fija la agresividad del controlador, un valor pequeño produce un controlador más
+rápido, que como consecuencia transmite más ruido de estimación al ciclo de trabajo y satura con
+más frecuencia.
+
+\subsubsection{Penalización del modo interno}
+
+Las dos corrientes de inductor pueden verse como dos combinaciones, un modo común
+($\approx i_{L1} + i_{L2}$), que transporta potencia hacia la salida y debe poder
+cambiar con la carga y con $V_{in}$, y un modo interno ($\approx i_{L1} - i_{L2}$), que
+corresponde a energía que oscila entre $L_1$, $C_1$ y $L_2$ sin llegar a la carga. Una
+matriz $\mathbf{Q}$ diagonal penaliza cada corriente por separado, para amortiguar la
+oscilación también rigidiza el modo común y hace lenta la respuesta. Para actuar solo
+sobre el modo interno se define
+\begin{equation}
+e = \mathbf{m}^T\delta\mathbf{x}, \qquad \mathbf{m} = [\,1,\ -1,\ 0,\ 0\,]^T, \qquad
+w\,e^2 = \delta\mathbf{x}^T\big(w\,\mathbf{m}\mathbf{m}^T\big)\delta\mathbf{x},
+\end{equation}
+de modo que la penalización es una matriz que se suma a $\mathbf{Q}$:
+\begin{equation}
+\mathbf{Q}_{damp} = \frac{1}{T_{modo}^2}\,\mathbf{m}\mathbf{m}^T
+= \frac{1}{T_{modo}^2}
+\begin{bmatrix} 1 & -1 & 0 & 0 \\ -1 & 1 & 0 & 0 \\ 0 & 0 & 0 & 0 \\ 0 & 0 & 0 & 0 \end{bmatrix}.
+\label{eq:qdamp}
+\end{equation}
+Los términos fuera de la diagonal hacen que el costo se anule cuando ambas corrientes
+se mueven juntas y crezca cuando se separan. $\mathbf{Q}_{damp}$ se mantiene como una
+matriz separada de $\mathbf{Q}$ para dejar explícito el objetivo del diseño.
+
+La Tabla~\ref{tab:barrido_modo} muestra el efecto de $T_{modo}$ sobre el par resonante
+del lazo cerrado (con $N_p = 30$ y sin costo terminal). Con $T_{modo} = 0{,}01$~A el
+amortiguamiento pasa de 0,057 a 0,42, por sobre el criterio de diseño
+$\zeta \ge 0{,}3$. Valores menores entregan poca mejora adicional y llevan el polo
+rápido hacia una respuesta de tipo \textit{deadbeat}.
+
+\begin{table}[ht]
+\centering
+\caption{Efecto de la penalización del modo interno sobre el par resonante en lazo cerrado (barrido realizado con los parámetros preliminares del modelo).}
+\label{tab:barrido_modo}
+\begin{tabular}{@{}ccccc@{}}
+\toprule
+$T_{modo}$ [A] & $|z|$ del par resonante & $f_n$ & $\zeta$ & Polo rápido \\
+\midrule
+$\infty$ (sin $\mathbf{Q}_{damp}$) & 0,991 & 2,52~kHz & 0,057 & 0,423 \\
+0,1   & 0,983 & 2,54~kHz & 0,108 & 0,418 \\
+0,03  & 0,951 & 2,77~kHz & 0,292 & 0,374 \\
+\textbf{0,01}  & \textbf{0,919} & \textbf{3,22~kHz} & \textbf{0,420} & \textbf{0,203} \\
+0,005 & 0,912 & 3,35~kHz & 0,441 & 0,083 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Predicción y problema cuadrático}
+
+Desarrollando el modelo \eqref{eq:modelo_discreto} desde el estado actual
+$\delta\mathbf{x}_0$, las predicciones apiladas
+$\mathbf{X} = [\,\delta\mathbf{x}_1^T\ \ \dots\ \ \delta\mathbf{x}_{N_p}^T\,]^T$ dependen
+linealmente de la secuencia de movimientos
+$\mathbf{U} = [\,\delta d_0\ \ \dots\ \ \delta d_{N_u-1}\,]^T$:
+\begin{equation}
+\mathbf{X} = \boldsymbol{\Phi}\,\delta\mathbf{x}_0 + \boldsymbol{\Gamma}\,\mathbf{U}, \qquad
+\boldsymbol{\Phi} = \begin{bmatrix} \mathbf{A}_d \\ \mathbf{A}_d^2 \\ \vdots \\ \mathbf{A}_d^{N_p} \end{bmatrix}, \quad
+\boldsymbol{\Gamma} = \begin{bmatrix}
+\mathbf{B}_{dd} & 0 & \cdots & 0 \\
+\mathbf{A}_d\mathbf{B}_{dd} & \mathbf{B}_{dd} & \cdots & 0 \\
+\vdots & & \ddots & \vdots \\
+\mathbf{A}_d^{N_p-1}\mathbf{B}_{dd} & \mathbf{A}_d^{N_p-2}\mathbf{B}_{dd} & \cdots & \mathbf{B}_{dd}
+\end{bmatrix}.
+\label{eq:prediccion}
+\end{equation}
+$\boldsymbol{\Phi}\,\delta\mathbf{x}_0$ es la respuesta libre y
+$\boldsymbol{\Gamma}\mathbf{U}$ la respuesta forzada por el ciclo de trabajo, triangular
+inferior por causalidad. Sustituyendo en \eqref{eq:costo_mpc}, con
+$\bar{\mathbf{Q}} = \operatorname{blkdiag}(\mathbf{Q}+\mathbf{Q}_{damp},\ \dots)$ y
+$\bar{\mathbf{R}} = R\,\mathbf{I}$, el costo es una forma cuadrática en $\mathbf{U}$:
+\begin{equation}
+J = \mathbf{U}^T \underbrace{\big(\boldsymbol{\Gamma}^T\bar{\mathbf{Q}}\boldsymbol{\Gamma} + \bar{\mathbf{R}}\big)}_{\mathbf{H}} \mathbf{U}
+  + 2\,\mathbf{U}^T \underbrace{\boldsymbol{\Gamma}^T\bar{\mathbf{Q}}\boldsymbol{\Phi}\,\delta\mathbf{x}_0}_{\mathbf{f}}
+  + \text{cte.}
+\label{eq:qp}
+\end{equation}
+$\mathbf{H}$ depende solo del modelo y de los pesos, mientras que $\mathbf{f}$ cambia
+en cada muestra. Con los límites del ciclo de trabajo,
+$d_{min} \le D + \delta d_i \le d_{max}$ con $d_{min} = 0{,}05$ y $d_{max} = 0{,}75$,
+el problema es un programa cuadrático (QP), que en MATLAB se resuelve con
+\texttt{quadprog}. El límite superior se elige por debajo del máximo de la curva de
+ganancia ($d \approx 0{,}874$), para que el controlador nunca opere en la zona donde
+la ganancia de la planta cambia de signo.
+
+\subsubsection{Costo terminal}
+
+Con un horizonte finito, el optimizador no paga por el error que queda en
+$\delta\mathbf{x}_{N_p}$, que la planta aún debe eliminar después del horizonte. Con
+$N_p = 30$ (300~$\mu$s) frente a una dinámica lenta del orden de 1,7~ms, la ganancia
+resultante amortiguaba el modo resonante la mitad que un regulador LQR de horizonte
+infinito ($\zeta = 0{,}057$ frente a $0{,}113$, sin $\mathbf{Q}_{damp}$ y con los
+parámetros preliminares). Si después
+del horizonte se aplicara la ley óptima $\delta d = -\mathbf{K}_{lqr}\,\delta\mathbf{x}$,
+el costo de la cola sería exactamente
+$\delta\mathbf{x}_{N_p}^T\mathbf{P}_f\,\delta\mathbf{x}_{N_p}$, donde $\mathbf{P}_f$
+es la solución de la ecuación de Riccati del controlador:
+\begin{equation}
+\mathbf{P}_f = \mathbf{A}_d^T\mathbf{P}_f\mathbf{A}_d
+ - \mathbf{A}_d^T\mathbf{P}_f\mathbf{B}_{dd}\big(R + \mathbf{B}_{dd}^T\mathbf{P}_f\mathbf{B}_{dd}\big)^{-1}\mathbf{B}_{dd}^T\mathbf{P}_f\mathbf{A}_d
+ + \mathbf{Q} + \mathbf{Q}_{damp}.
+\end{equation}
+Reemplazando el último bloque de $\bar{\mathbf{Q}}$ por $\mathbf{P}_f$, el costo de
+horizonte finito se vuelve igual al de horizonte infinito.
+
+\subsubsection{Ley de control explícita}
+
+Sin restricciones activas, el mínimo de \eqref{eq:qp} es
+$\mathbf{U}^* = -\mathbf{H}^{-1}\mathbf{f}$. Como $\mathbf{f}$ es lineal en
+$\delta\mathbf{x}_0$ y solo se aplica el primer movimiento, el controlador se reduce a
+una ganancia constante:
+\begin{equation}
+\delta d_k = -\mathbf{K}_{mpc}\,\delta\hat{\mathbf{x}}_k, \qquad
+\mathbf{K}_{mpc} = \big[\,\mathbf{H}^{-1}\boldsymbol{\Gamma}^T\bar{\mathbf{Q}}\boldsymbol{\Phi}\,\big]_{\text{fila }1}
+= [\,2{,}03\ \ -1{,}852\ \ -0{,}060\ \ 0{,}0175\,].
+\label{eq:kmpc}
+\end{equation}
+Con el costo terminal, $\|\mathbf{K}_{mpc} - \mathbf{K}_{lqr}\| = 3{,}7\times10^{-14}$, es decir,
+sin restricciones activas, el MPC es exactamente el LQR, para cualquier horizonte. La
+Tabla~\ref{tab:polos_lc} muestra los polos en lazo cerrado. El par resonante queda con
+$\zeta = 0{,}54$, frente a $0{,}023$ en lazo abierto.
+
+\begin{table}[ht]
+\centering
+\caption{Polos en lazo cerrado del controlador predictivo, $\operatorname{eig}(\mathbf{A}_d - \mathbf{B}_{dd}\mathbf{K}_{mpc})$.}
+\label{tab:polos_lc}
+\begin{tabular}{@{}cccc@{}}
+\toprule
+$z$ & $|z|$ & $\zeta$, $f_n$ & Constante de tiempo \\
+\midrule
+0,945                 & 0,945 & real            & 177~$\mu$s \\
+$0{,}895 \pm j0{,}139$ & 0,906 & 0,54\enspace 2,92~kHz & 101~$\mu$s \\
+0,198                 & 0,198 & real            & 6~$\mu$s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Esta equivalencia tiene una consecuencia práctica importante, el cálculo en línea se
+reduce a un producto de una fila por un vector, en lugar de un QP de 30 variables cada
+10~$\mu$s, lo que no sería factible en el DSP. Los límites del ciclo de trabajo se
+imponen saturando el resultado. Con un solo movimiento libre y solo límites sobre la
+entrada, la saturación coincide con la solución exacta del QP, con el horizonte
+completo es una aproximación, ya que el QP reoptimizaría los movimientos siguientes
+sabiendo que el primero está saturado. Las restricciones sobre estados (por ejemplo,
+un límite de $i_{L1}$) quedan como trabajo futuro (Sección~\ref{sec:evaluacion}).
+
+% ---------------------------------------------------------------------
+\subsection{Capa libre de \textit{offset}}\label{sec:offset_free}
+
+La carga $R$ no es una entrada del modelo, sino que forma parte de $\mathbf{A}$. Tras
+un escalón de carga, el estado de equilibrio verdadero cambia, pero el controlador
+sigue llevando $\delta\mathbf{x}$ hacia cero, es decir, hacia el punto de operación
+anterior. En el modelo lineal, un escalón de 0,17~A ($40 \rightarrow 30~\Omega$) con la
+ley \eqref{eq:kmpc} deja la salida 1,92~V por debajo de la referencia.
+
+Conocer $\hat{\mathbf{w}}$ no basta, el controlador debe saber además dónde debe
+ubicarse el convertidor para que $v_o = 20$~V con esa perturbación. Ese nuevo
+equilibrio $(\mathbf{x}_s, d_s)$ debe cumplir dos condiciones, ser un punto de
+equilibrio del modelo con la perturbación estimada (cuatro ecuaciones) y entregar la
+tensión de salida deseada (una ecuación):
+\begin{equation}
+\underbrace{\begin{bmatrix} \mathbf{I} - \mathbf{A}_d & -\mathbf{B}_{dd} \\ \mathbf{C}_{vo} & D_{vo} \end{bmatrix}}_{\mathbf{M}}
+\begin{bmatrix} \mathbf{x}_s \\ d_s \end{bmatrix}
+=
+\underbrace{\begin{bmatrix} \mathbf{B}_{wd} & \mathbf{B}_{vd} \\ \mathbf{0} & 0 \end{bmatrix}}_{\mathbf{N}}
+\begin{bmatrix} \hat{\mathbf{w}} \\ \delta V_{in} \end{bmatrix}
+\quad\Longrightarrow\quad
+\begin{bmatrix} \mathbf{x}_s \\ d_s \end{bmatrix} = \mathbf{T}
+\begin{bmatrix} \hat{\mathbf{w}} \\ \delta V_{in} \end{bmatrix},
+\quad \mathbf{T} = \mathbf{M}^{-1}\mathbf{N},
+\label{eq:target}
+\end{equation}
+donde $\mathbf{C}_{vo}$ y $D_{vo}$ son la fila de $v_o$ de $\mathbf{C}_y$ y
+$\mathbf{D}_d$. $\mathbf{M}$ y $\mathbf{N}$ son constantes, por lo que $\mathbf{T}$
+se calcula fuera de línea. La Tabla~\ref{tab:target} muestra dos casos. Tras un
+escalón de carga, $i_{L2}$ aumenta exactamente en la corriente adicional de carga e
+$i_{L1}$ en la potencia adicional de entrada, tras un aumento de $V_{in}$, $v_{C1}$
+sigue a $V_{in}$, $i_{L1}$ disminuye (igual potencia a mayor tensión) y el ciclo de
+trabajo baja.
+
+\begin{table}[ht]
+\centering
+\caption{Equilibrio objetivo calculado con \eqref{eq:target}.}
+\label{tab:target}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Caso & $\delta i_{L1}$ & $\delta i_{L2}$ & $\delta v_{C1}$ & $\delta v_{C2}$ & $d_s$ \\
+\midrule
+$\hat i_{carga} = 0{,}17$~A & +0,308~A & +0,170~A & +0,028~V & $-1{,}7$~mV & +0,0019 \\
+$\delta V_{in} = +1$~V      & $-0{,}076$~A & 0 & +1,01~V & 0 & $-0{,}0197$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La ley de control regula en torno al equilibrio objetivo en lugar de en torno a
+$\mathbf{X}$:
+\begin{equation}
+\delta d_k = d_s - \mathbf{K}_{mpc}\big(\delta\hat{\mathbf{x}}_k - \mathbf{x}_s\big).
+\label{eq:ley_offset_free}
+\end{equation}
+Se usa la misma ganancia, ya que con $\tilde{\mathbf{x}} = \delta\mathbf{x} - \mathbf{x}_s$
+y $\tilde d = \delta d - d_s$ los términos de perturbación se cancelan con la ecuación
+de equilibrio y se recupera el problema de regulación original. Como el prototipo no
+mide $V_{in}$, se usa $\delta V_{in} = 0$ y su efecto es absorbido por la perturbación
+$\hat v_{L1}$. Agrupando \eqref{eq:target} y \eqref{eq:ley_offset_free}, la ley
+completa es una sola fila de siete coeficientes aplicada al estado aumentado
+estimado:
+\begin{equation}
+\delta d_k = \mathbf{K}_z\,\hat{\mathbf{z}}_k, \qquad
+\mathbf{K}_z = \big[\,-\mathbf{K}_{mpc}\ \ \ \mathbf{T}_{d,w} + \mathbf{K}_{mpc}\mathbf{T}_{x,w}\,\big],
+\label{eq:kz}
+\end{equation}
+donde $\mathbf{T}_{x,w}$ y $\mathbf{T}_{d,w}$ son las filas de $\mathbf{T}$
+correspondientes a $\mathbf{x}_s$ y $d_s$ y a las columnas de $\hat{\mathbf{w}}$.
+
+El \textit{offset} resultante es exactamente cero. En régimen permanente
+$\hat{\mathbf{w}}$ es constante, por lo que la innovación es nula y el modelo
+reproduce las mediciones, el controlador está en reposo, por lo que
+$\delta\hat{\mathbf{x}} = \mathbf{x}_s$ y el cálculo de objetivos impone que la
+desviación de $v_o$ del modelo sea cero, por lo que la $v_o$ \emph{medida} es 20~V,
+cualquiera sea el error del modelo. En el modelo lineal, el escalón de 0,17~A deja una
+desviación de $-6\times10^{-16}$~V, frente a $-1{,}92$~V sin la capa libre de
+\textit{offset}.
+
+\subsubsection{Márgenes del lazo completo}\label{sec:margenes}
+
+El principio de separación garantiza que los polos del lazo cerrado son la unión de
+los polos del controlador y del estimador, pero no garantiza robustez, ya que un estimador
+que por sí solo estima bien puede dejar el lazo con muy poco margen. Por esto el
+filtro y el controlador se evalúan juntos, abriendo el lazo en el ciclo de trabajo.
+El controlador desde $\mathbf{y}$ hasta $\delta d$ es
+\begin{equation}
+\hat{\mathbf{z}}_{k+1} = \big(\mathbf{A}_{da} - \mathbf{K}\mathbf{C}_{da}
+ + (\mathbf{B}_{dda} - \mathbf{K}\mathbf{D}_{da})\mathbf{K}_z\big)\hat{\mathbf{z}}_k
+ + \mathbf{K}\,\delta\mathbf{y}_k, \qquad
+\delta d_k = \mathbf{K}_z\,\hat{\mathbf{z}}_k ,
+\end{equation}
+y como medida única de robustez se utiliza el pico de la función de sensibilidad,
+\begin{equation}
+M_s = \max_\omega \left| \frac{1}{1 + L(e^{j\omega T_s})} \right| ,
+\end{equation}
+que es el inverso de la menor distancia entre la curva de Nyquist y el punto $-1$.
+$M_s < 2$ garantiza un margen de ganancia mayor que 2 y un margen de fase mayor que
+$29^\circ$, considerando todos los cruces a la vez.
+
+Con el primer ajuste de $\mathbf{Q}_n$ y el ruido medido, el lazo era estable pero
+tenía $M_s = 6{,}8$ y un margen de ganancia \emph{inferior} de 0,86, es decir, el lazo se volvía
+inestable si su ganancia disminuía, que es exactamente lo que produce la saturación
+del ciclo de trabajo. La Tabla~\ref{tab:qn} muestra el barrido realizado escalando por
+separado la parte de estados y la parte de perturbaciones de $\mathbf{Q}_n$, evaluado
+con la planta linealizada en tres tensiones de salida. Las perturbaciones son
+integradores y son las que más fase consumen, por lo que requieren la mayor
+reducción.
+
+\begin{table}[ht]
+\centering
+\caption{Pico de sensibilidad $M_s$ del lazo completo según el escalamiento de $\mathbf{Q}_n$.}
+\label{tab:qn}
+\begin{tabular}{@{}cc|ccc|c@{}}
+\toprule
+Escala $\mathbf{x}$ & Escala $\mathbf{w}$ & $M_s$ (20~V) & $M_s$ (16~V) & $M_s$ (12~V) & Polo más lento del estimador \\
+\midrule
+1   & 1   & 6,79 & 32,4 & inestable & 0,820 \\
+1   & 0,1 & 2,00 & 1,71 & 1,87 & 0,985 \\
+0,3 & 0,3 & 2,58 & 2,69 & 3,12 & 0,915 \\
+\textbf{0,3} & \textbf{0,1} & \textbf{1,36} & \textbf{1,31} & \textbf{1,80} & \textbf{0,945} \\
+0,1 & 0,1 & 1,42 & 1,37 & 1,74 & 0,951 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El ajuste elegido entrega $M_s = 1{,}36$ en el punto de operación. Desde entonces, todo
+cambio en $\mathbf{Q}$, $R$, $\mathbf{Q}_n$ o $\mathbf{R}_n$ se verifica con la
+condición $M_s < 2$.
+
+% ---------------------------------------------------------------------
+\subsection{Controlador PI de referencia}\label{sec:pi}
+
+Como referencia se diseñó un controlador PI que realimenta solo la tensión de salida,
+que es la estructura de control de tensión más común en convertidores comerciales
+(Sección~\ref{sec:estado_arte}). Para que la comparación sea justa, el PI se sintoniza
+con el mismo retardo de cálculo de un período que tiene el MPC, utilizando
+\texttt{pidtune} sobre la planta $G_d(z) = G(z)\,z^{-1}$, donde $G(z)$ es la función
+de transferencia discreta de $\delta d$ a $\delta v_o$ del modelo
+\eqref{eq:modelo_discreto}, con un objetivo de margen de fase de $60^\circ$. Se
+implementa en forma discreta con integración de Euler hacia adelante y
+\textit{anti-windup} por \textit{clamping}, con los mismos límites del ciclo de
+trabajo que el MPC.
+
+\begin{table}[ht]
+\centering
+\caption{Sintonía del PI de tensión según la frecuencia de cruce (modelo lineal).}
+\label{tab:pi}
+\begin{tabular}{@{}rcccc@{}}
+\toprule
+Cruce & Margen de ganancia & $M_s$ & Asentamiento escalón $V_{in}$ & Asentamiento escalón de carga \\
+\midrule
+40~Hz          & 7,30 & 1,16 & 11,2~ms & 2,6~ms \\
+\textbf{100~Hz} & \textbf{2,95} & \textbf{1,52} & \textbf{5,1~ms} & \textbf{3,0~ms} \\
+150~Hz         & 1,99 & 2,01 & 6,1~ms & 3,7~ms \\
+300~Hz         & 1,08 & 14   & ---    & --- \\
+400--700~Hz    & \multicolumn{4}{c}{inestable} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La Tabla~\ref{tab:pi} muestra el resultado para varias frecuencias de cruce. Un PI que
+solo observa $v_o$ no puede amortiguar la resonancia de 0,94~kHz, por lo que lo limita
+el margen de \emph{ganancia}. Por sobre 300~Hz el lazo se vuelve inestable, y un cruce
+más bajo es a la vez más seguro y más rápido en asentarse. Se eligió un cruce de
+100~Hz, con $K_p = 3{,}56\times10^{-5}$, $K_i = 7{,}11$~s$^{-1}$, margen de ganancia
+2,95 y $M_s = 1{,}52$, que cumple la misma condición $M_s < 2$ que el MPC.
+
+% ---------------------------------------------------------------------
+\subsection{Simulación en MATLAB/Simulink}\label{sec:sim_control}
+
+\subsubsection{Modelo de simulación}
+
+Los controladores se evaluaron sobre una planta conmutada construida en Simscape
+Electrical, en el modelo \texttt{MPC\_simulation.slx}. La planta incluye un interruptor ideal con $R_{ds,on}$, diodo lineal por
+tramos, resistencias de los devanados, \textit{shunts} y ESR de los condensadores. La
+simulación reproduce la temporización del DSP en cada período $k$:
+\begin{enumerate}
+  \item el conversor analógico-digital muestrea $i_{L1}$, $i_{L2}$ y $v_o$ en el punto
+        medio de un intervalo de conmutación, donde una rampa lineal pasa por su valor
+        medio, de modo que la muestra corresponde al valor promediado que describe el
+        modelo,
+  \item el filtro de Kalman se actualiza con $\mathbf{y}_k$ y el ciclo de trabajo
+        aplicado en el período, y entrega $\hat{\mathbf{z}}_{k+1|k}$,
+  \item el controlador calcula $d_{k+1}$,
+  \item $d_{k+1}$ espera en el registro sombra del modulador y se aplica en $(k+1)T_s$.
+\end{enumerate}
+Los controladores se implementan como bloques \textit{MATLAB Function} con las mismas
+matrices que luego se exportan al DSP.
+
+Durante este trabajo se encontró que un bloque de retardo usado para romper un lazo
+algebraico heredaba el período $T_s$ y retrasaba el ciclo de trabajo un período
+completo. Con ese retardo adicional el lazo lineal tiene un par de polos inestable en
+15~kHz ($|z| = 1{,}026$), que en simulación aparecía como una oscilación limitada por
+la saturación. Se reemplazó por retardos de un paso del integrador ($\le 100$~ns) a la
+entrada de cada sensor, y todas las comparaciones se repitieron con la temporización
+corregida, que es la del DSP.
+
+\subsubsection{Comparación MPC--PI}
+
+La Figura~\ref{fig:sim_mpc_pi} y la Tabla~\ref{tab:sim_mpc_pi} muestran la respuesta de
+ambos controladores, partiendo del punto de operación, ante un escalón de $V_{in}$ de
+12 a 14~V en 20~ms y un escalón de carga de 40 a 30~$\Omega$ en 40~ms.
+
+\begin{figure}[hbt]
+  \centering
+  \includegraphics[width=\textwidth]{figuras/03_sim_mpc_vs_pi.png}
+  \caption{Simulación conmutada del MPC frente al PI ante un escalón de $V_{in}$ de +2~V (20~ms) y un escalón de carga de 40 a 30~$\Omega$ (40~ms).}
+  \label{fig:sim_mpc_pi}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\caption{Resultados de la simulación conmutada (desviación máxima de $v_o$ / tiempo hasta quedar dentro del 1\,\%).}
+\label{tab:sim_mpc_pi}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Perturbación & MPC & PI \\
+\midrule
+$V_{in}$ +2~V (con medición de $V_{in}$) & $-1{,}00$~V / 0,61~ms & $+5{,}17$~V / 4,78~ms \\
+$V_{in}$ +2~V (sin medición de $V_{in}$) & $+1{,}54$~V / 0,58~ms & --- \\
+Carga $40 \rightarrow 30~\Omega$          & $-1{,}06$~V / 0,96~ms & $-1{,}08$~V / 1,85~ms \\
+Régimen permanente                       & 20,000~V & 20,000~V \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Ante el escalón de $V_{in}$, el MPC tiene una desviación cinco veces menor y se
+recupera unas ocho veces más rápido, parte de esta ventaja proviene del uso de la
+medición de $V_{in}$ en el cálculo de objetivos. Sin esa medición, como en el
+prototipo, la desviación del MPC es de +1,54~V con un tiempo de recuperación de
+0,58~ms, todavía muy por debajo del PI. Ante el escalón de carga la caída es similar,
+pero el MPC se recupera en la mitad del tiempo. Ambos controladores llegan a 20,000~V
+en régimen permanente.
+
+\subsubsection{Arranque}
+
+El modelo, el filtro y el controlador son lineales en torno a $(\mathbf{X}, D)$. Para
+evaluar hasta dónde es válido un único diseño, se calculó $M_s$ del lazo con el diseño
+de 20~V aplicado a la planta linealizada en otras tensiones de salida
+(Tabla~\ref{tab:rango}). Entre 12 y 26~V el diseño mantiene $M_s \le 1{,}8$ y no requiere
+cambios, ya que la referencia entra en el cálculo de objetivos y las perturbaciones
+estimadas absorben el error de linealización. Bajo unos 10~V el lazo pierde margen
+rápidamente y bajo 8~V es inestable.
+
+\begin{table}[ht]
+\centering
+\caption{Robustez del diseño de 20~V frente al punto de operación (carga 40~$\Omega$).}
+\label{tab:rango}
+\begin{tabular}{@{}rccccccc@{}}
+\toprule
+$v_o$ [V] & 2--6 & 8 & 10 & 12 & 16 & 20 & 26 \\
+\midrule
+$D$   & 0,19--0,36 & 0,423 & 0,475 & 0,518 & 0,587 & 0,639 & 0,697 \\
+$M_s$ & inestable  & 33    & 3,6   & 1,80  & 1,31  & 1,36  & 1,56 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Se compararon tres estrategias de arranque desde 0~V en un segundo modelo
+(\texttt{MPC\_startup.slx}), el MPC activo desde el inicio, una rampa del ciclo de
+trabajo en lazo abierto seguida del MPC, y el MPC con una rampa de la referencia
+(Figura~\ref{fig:sim_arranque}). El MPC desde cero alcanza la tensión final más
+rápido, pero lleva $i_{L1}$ a 1,28~A, cerca del límite de 1,35~A del rango de medición
+del conversor, y las dos estrategias que activan el MPC desde cero pasan por la zona
+inestable de la Tabla~\ref{tab:rango}. Por esto, para el prototipo se eligió
+operar en lazo abierto hasta el punto de operación, con el filtro
+de Kalman funcionando desde el inicio para que su estimación haya convergido, y luego
+activar el MPC manualmente, lo que se permite solo con $v_o > 12$~V.
+
+\begin{figure}[hbt]
+  \centering
+  \includegraphics[width=\textwidth]{figuras/04_sim_startup_modes.png}
+  \caption{Simulación del arranque desde 0~V con tres estrategias (MPC desde el inicio, rampa del ciclo de trabajo seguida del MPC, y MPC con rampa de referencia).}
+  \label{fig:sim_arranque}
+\end{figure}
